@@ -11,6 +11,8 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "google-tts-api": "^2.0.2",
+    "node-fetch": "^2.7.0",
     "node-telegram-bot-api": "^0.67.0"
   }
 }
