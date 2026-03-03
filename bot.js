@@ -1,18 +1,24 @@
+require("dotenv").config();
+
 const TelegramBot = require('node-telegram-bot-api');
 const fs = require("fs");
 const path = require("path");
-const https = require("https");
 const gtts = require("google-tts-api");
 
 /* ===============================
-   TOKEN
+   TOKEN (.env)
 ================================ */
 
-const token = "8535158853:AAEweZoVUv01B09PAEwS1Fr-2dm_aYT-VNM"; // <-- TOKEN BURAYA
+const token = process.env.BOT_TOKEN;
+
+if (!token) {
+    console.error("BOT_TOKEN tapılmadı! .env faylını yoxla.");
+    process.exit(1);
+}
+
 const bot = new TelegramBot(token, { polling: true });
 
 console.log("Bot işləyir...");
-
 
 /* ===============================
    Syllable Engine
@@ -62,7 +68,6 @@ function splitIntoSyllables(word){
     return syllables;
 }
 
-
 /* ===============================
    Morphology Analyzer
 ================================ */
@@ -103,15 +108,14 @@ function analyzeMorphology(word){
     return {root,suffixes:detected};
 }
 
-
 /* ===============================
-   REAL Google TTS
+   Google TTS
 ================================ */
 
 async function generateVoice(text){
 
     const url = gtts.getAudioUrl(text, {
-        lang: "tr",  // az yox, tr istifadə edirik
+        lang: "tr", // az yoxdur deyə tr istifadə edirik
         slow: false
     });
 
@@ -145,7 +149,7 @@ bot.on("message", async(msg)=>{
 
         const morph = analyzeMorphology(text);
 
-        const voicePath = await generateVoice(text);
+        const voiceUrl = await generateVoice(text);
 
         await bot.sendMessage(chatId,
 `
@@ -155,7 +159,7 @@ bot.on("message", async(msg)=>{
 `
         );
 
-       await bot.sendVoice(chatId, voicePath);
+        await bot.sendVoice(chatId, voiceUrl);
 
     }catch(err){
         console.log("BOT ERROR:", err);

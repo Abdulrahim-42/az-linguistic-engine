@@ -1,18 +1,18 @@
 {
   "name": "az-linguistic-engine",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Azerbaijani TTS Linguistic Bot",
+  "main": "bot.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node bot.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "dotenv": "^17.3.1",
     "google-tts-api": "^2.0.2",
-    "node-fetch": "^2.7.0",
     "node-telegram-bot-api": "^0.67.0"
   }
 }
