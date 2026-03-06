@@ -4,128 +4,186 @@ const TelegramBot = require("node-telegram-bot-api");
 const gtts = require("google-tts-api");
 
 const segmentPhonemes = require("./nlpEngine/phonemeSegmenter");
-const analyzeMorphology = require("./nlpEngine/morphologyAnalyzer");
 
 /* ===============================
-TOKEN
+   TOKEN
 ================================ */
 
 const token = process.env.BOT_TOKEN;
 
-if (!token) {
+if(!token){
     console.error("BOT_TOKEN tapılmadı!");
     process.exit(1);
 }
 
-const bot = new TelegramBot(token, { polling: true });
+const bot = new TelegramBot(token,{polling:true});
 
 console.log("Bot işləyir...");
 
 /* ===============================
-SYLLABLE ENGINE
+   SYLLABLE ENGINE
 ================================ */
 
-function splitIntoSyllables(word) {
+function splitIntoSyllables(word){
 
-    if (!word) return [""];
+    if(!word) return [""];
 
     word = word.toLowerCase();
 
     const vowels = ["a","ə","e","i","ı","o","ö","u","ü"];
+    const isVowel = (c)=>vowels.includes(c);
 
-    const isVowel = (c) => vowels.includes(c);
+    let vowelIndices=[];
+    let syllables=[];
 
-    let vowelIndices = [];
-    let syllables = [];
-
-    for (let i = 0; i < word.length; i++) {
-        if (isVowel(word[i])) vowelIndices.push(i);
+    for(let i=0;i<word.length;i++){
+        if(isVowel(word[i])) vowelIndices.push(i);
     }
 
-    if (vowelIndices.length <= 1) return [word];
+    if(vowelIndices.length<=1) return [word];
 
-    let start = 0;
+    let start=0;
 
-    for (let j = 0; j < vowelIndices.length; j++) {
+    for(let j=0;j<vowelIndices.length;j++){
 
-        let cur = vowelIndices[j];
-        let next = vowelIndices[j + 1];
+        let cur=vowelIndices[j];
+        let next=vowelIndices[j+1];
 
-        if (next === undefined) {
+        if(next===undefined){
             syllables.push(word.substring(start));
             break;
         }
 
-        let consonants = next - cur - 1;
+        let consonants=next-cur-1;
         let splitPoint;
 
-        if (consonants <= 1) splitPoint = cur + 1;
-        else if (consonants <= 3) splitPoint = cur + 2;
-        else splitPoint = cur + Math.floor(consonants / 2) + 1;
+        if(consonants<=1) splitPoint=cur+1;
+        else if(consonants<=3) splitPoint=cur+2;
+        else splitPoint=cur+Math.floor(consonants/2)+1;
 
-        syllables.push(word.substring(start, splitPoint));
-        start = splitPoint;
+        syllables.push(word.substring(start,splitPoint));
+        start=splitPoint;
     }
 
     return syllables;
 }
 
 /* ===============================
-GOOGLE TTS
+   MORPHOLOGY ANALYZER
 ================================ */
 
-async function generateVoice(text) {
+function analyzeMorphology(word){
 
-    const url = gtts.getAudioUrl(text, {
-        lang: "tr",
-        slow: false
+    word = word.toLowerCase();
+
+    const suffixes = [
+        "larımız","lərimiz",
+        "larınız","ləriniz",
+        "lar","lər",
+        "ımız","imiz","umuz","ümüz",
+        "ınız","iniz","unuz","ünüz",
+        "ım","im","um","üm",
+        "ın","in","un","ün",
+        "da","də",
+        "dan","dən",
+        "la","lə"
+    ];
+
+    let root = word;
+    let detected = [];
+    let changed = true;
+
+    while(changed){
+
+        changed=false;
+
+        for(let suffix of suffixes){
+
+            if(root.endsWith(suffix)){
+
+                detected.push(suffix);
+                root = root.slice(0,-suffix.length);
+
+                changed=true;
+            }
+
+        }
+
+    }
+
+    return {root,suffixes:detected};
+}
+
+/* ===============================
+   GOOGLE TTS
+================================ */
+
+async function generateVoice(text){
+
+    const url = gtts.getAudioUrl(text,{
+        lang:"tr",
+        slow:false
     });
 
     return url;
 }
 
 /* ===============================
-BOT HANDLER
+   BOT HANDLER
 ================================ */
 
-bot.on("message", async (msg) => {
+bot.on("message",async(msg)=>{
 
-    try {
+    try{
 
-        if (!msg.text) return;
+        if(!msg.text) return;
 
         const chatId = msg.chat.id;
         const text = msg.text.trim();
 
-        if (text.length === 0) {
-            bot.sendMessage(chatId, "Zəhmət olmasa mətn yazın.");
+        if(text.length===0){
+
+            bot.sendMessage(chatId,"Zəhmət olmasa mətn yazın.");
             return;
+
         }
 
-        /* PHONEMES */
+        /* =====================
+           PHONEMES
+        ===================== */
 
         const phonemes = segmentPhonemes(text);
 
-        /* SYLLABLES */
+        /* =====================
+           SYLLABLES
+        ===================== */
 
         const syllables = splitIntoSyllables(text);
 
-        if (syllables.length > 0) {
-            syllables[syllables.length - 1] =
-                syllables[syllables.length - 1].toUpperCase();
+        if(syllables.length>0){
+            syllables[syllables.length-1] =
+                syllables[syllables.length-1].toUpperCase();
         }
 
-        /* MORPHOLOGY */
+        /* =====================
+           MORPHOLOGY
+        ===================== */
 
         const morph = analyzeMorphology(text);
 
-        /* TTS */
+        /* =====================
+           TTS
+        ===================== */
 
         const voiceUrl = await generateVoice(text);
 
-        /* RESPONSE */
+        /* =====================
+           RESPONSE
+        ===================== */
 
-        await bot.sendMessage(chatId, `
+        await bot.sendMessage(chatId,
+
+`
 🔤 Fonemlər: ${phonemes.join(" ")}
 
 📚 Hecalar: ${syllables.join("-")}
@@ -133,15 +191,14 @@ bot.on("message", async (msg) => {
 🌱 Kök: ${morph.root}
 
 ✂️ Şəkilçilər: ${morph.suffixes.join("-") || "yoxdur"}
-`);
+`
+        );
 
-        await bot.sendVoice(chatId, voiceUrl);
+        await bot.sendVoice(chatId,voiceUrl);
 
-    }
+    }catch(err){
 
-    catch (err) {
-
-        console.log("BOT ERROR:", err);
+        console.log("BOT ERROR:",err);
 
     }
 
