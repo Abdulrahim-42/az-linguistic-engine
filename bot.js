@@ -16,7 +16,20 @@ if (!token) {
     process.exit(1);
 }
 
-const bot = new TelegramBot(token, { polling: true });
+let bot;
+const updatesMode = (process.env.BOT_UPDATES_MODE || "polling").toLowerCase();
+if (updatesMode === "webhook") {
+    const port = parseInt(process.env.WEBHOOK_PORT || "8443", 10);
+    const url = process.env.WEBHOOK_URL;
+    if (!url) {
+        console.error("WEBHOOK_URL tapılmadı.");
+        process.exit(1);
+    }
+    bot = new TelegramBot(token, { webHook: { port } });
+    bot.setWebHook(`${url}/bot${token}`);
+} else {
+    bot = new TelegramBot(token, { polling: true });
+}
 
 console.log("Bot işləyir...");
 
@@ -217,4 +230,12 @@ bot.on("message", async(msg)=>{
         console.log("BOT ERROR:", err);
     }
 
+});
+
+bot.on("polling_error",(err)=>{
+    const m = (err && err.message) ? err.message : String(err);
+    console.error("polling_error:", m);
+    if(m.includes("409")){
+        console.error("Yalnız bir instansiya işləməlidir. Digər instansiyanı dayandırın və ya BOT_UPDATES_MODE=webhook istifadə edin.");
+    }
 });
