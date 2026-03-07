@@ -1,34 +1,36 @@
 require("dotenv").config();
 
-const TelegramBot = require("node-telegram-bot-api");
-const gtts = require("google-tts-api");
-
-const segmentPhonemes = require("./nlpEngine/phonemeSegmenter");
+const TelegramBot = require('node-telegram-bot-api');
+const { generateVoice } = require("./tts/provider");
+const { normalize } = require("./nlpEngine/textNormalizer");
+const { g2p } = require("./nlpEngine/g2p");
 
 /* ===============================
-   TOKEN
+   TOKEN (.env)
 ================================ */
 
 const token = process.env.BOT_TOKEN;
 
-if(!token){
-    console.error("BOT_TOKEN tapılmadı!");
+if (!token) {
+    console.error("BOT_TOKEN tapılmadı! .env faylını yoxla.");
     process.exit(1);
 }
 
-const bot = new TelegramBot(token,{polling:true});
+const bot = new TelegramBot(token, { polling: true });
 
 console.log("Bot işləyir...");
 
+const preferences = new Map();
+
 /* ===============================
-   SYLLABLE ENGINE
+   Syllable Engine
 ================================ */
 
 function splitIntoSyllables(word){
 
     if(!word) return [""];
 
-    word = word.toLowerCase();
+    word = word.toLocaleLowerCase('az');
 
     const vowels = ["a","ə","e","i","ı","o","ö","u","ü"];
     const isVowel = (c)=>vowels.includes(c);
@@ -69,14 +71,14 @@ function splitIntoSyllables(word){
 }
 
 /* ===============================
-   MORPHOLOGY ANALYZER
+   Morphology Analyzer
 ================================ */
 
 function analyzeMorphology(word){
 
-    word = word.toLowerCase();
+    word = word.toLocaleLowerCase('az');
 
-    const suffixes = [
+    const suffixes=[
         "larımız","lərimiz",
         "larınız","ləriniz",
         "lar","lər",
@@ -89,50 +91,30 @@ function analyzeMorphology(word){
         "la","lə"
     ];
 
-    let root = word;
-    let detected = [];
-    let changed = true;
+    let root=word;
+    let detected=[];
+    let changed=true;
 
     while(changed){
-
         changed=false;
 
         for(let suffix of suffixes){
-
             if(root.endsWith(suffix)){
-
                 detected.push(suffix);
-                root = root.slice(0,-suffix.length);
-
+                root=root.slice(0,-suffix.length);
                 changed=true;
             }
-
         }
-
     }
 
     return {root,suffixes:detected};
 }
 
 /* ===============================
-   GOOGLE TTS
-================================ */
-
-async function generateVoice(text){
-
-    const url = gtts.getAudioUrl(text,{
-        lang:"tr",
-        slow:false
-    });
-
-    return url;
-}
-
-/* ===============================
    BOT HANDLER
 ================================ */
 
-bot.on("message",async(msg)=>{
+bot.on("message", async(msg)=>{
 
     try{
 
@@ -142,22 +124,71 @@ bot.on("message",async(msg)=>{
         const text = msg.text.trim();
 
         if(text.length===0){
-
             bot.sendMessage(chatId,"Zəhmət olmasa mətn yazın.");
             return;
-
         }
 
-        /* =====================
-           PHONEMES
-        ===================== */
+        const lower = text.toLocaleLowerCase('az');
+        if(lower.startsWith("/voice")){
+            const parts = lower.split(/\s+/);
+            const v = parts[1];
+            let voice;
+            if(v==="male"||v==="kişi"||v==="kisi") voice="male";
+            else if(v==="female"||v==="qadın"||v==="qadin") voice="female";
+            else{
+                bot.sendMessage(chatId,"Səs növü: kişi/qadın. Misal: /voice kişi");
+                return;
+            }
+            const prev = preferences.get(chatId) || {};
+            preferences.set(chatId,{...prev, voice});
+            bot.sendMessage(chatId, voice==="male"?"Səs növü seçildi: kişi":"Səs növü seçildi: qadın");
+            return;
+        }
 
-        const phonemes = segmentPhonemes(text);
+        if(lower.startsWith("/speed")){
+            const parts = lower.split(/\s+/);
+            const s = parseFloat(parts[1]);
+            if(isNaN(s) || s<=0 || s>2){
+                bot.sendMessage(chatId,"Sürət 0.5–2 arası olmalıdır. Misal: /speed 1.0");
+                return;
+            }
+            const prev = preferences.get(chatId) || {};
+            preferences.set(chatId,{...prev, speed:s});
+            bot.sendMessage(chatId,"Sürət yeniləndi");
+            return;
+        }
 
-        /* =====================
-           SYLLABLES
-        ===================== */
+        if(lower.startsWith("/pitch")){
+            const parts = lower.split(/\s+/);
+            const p = parseFloat(parts[1]);
+            if(isNaN(p) || p<0.5 || p>2){
+                bot.sendMessage(chatId,"Ton 0.5–2 arası olmalıdır. Misal: /pitch 1.0");
+                return;
+            }
+            const prev = preferences.get(chatId) || {};
+            preferences.set(chatId,{...prev, pitch:p});
+            bot.sendMessage(chatId,"Ton yeniləndi");
+            return;
+        }
 
+        if(lower.startsWith("/engine")){
+            const parts = lower.split(/\s+/);
+            const e = parts[1];
+            let engine;
+            if(e==="gtts"||e==="default") engine="gtts";
+            else if(e==="custom") engine="custom";
+            else if(e==="neural") engine="neural";
+            else{
+                bot.sendMessage(chatId,"Engine: gtts/custom/neural. Misal: /engine neural");
+                return;
+            }
+            const prev = preferences.get(chatId) || {};
+            preferences.set(chatId,{...prev, engine});
+            bot.sendMessage(chatId,`Engine seçildi: ${engine}`);
+            return;
+        }
+
+        const norm = normalize(text);
         const syllables = splitIntoSyllables(text);
 
         if(syllables.length>0){
@@ -165,41 +196,25 @@ bot.on("message",async(msg)=>{
                 syllables[syllables.length-1].toUpperCase();
         }
 
-        /* =====================
-           MORPHOLOGY
-        ===================== */
-
         const morph = analyzeMorphology(text);
+        const phonemes = g2p(norm);
 
-        /* =====================
-           TTS
-        ===================== */
-
-        const voiceUrl = await generateVoice(text);
-
-        /* =====================
-           RESPONSE
-        ===================== */
+        const pref = preferences.get(chatId) || {};
+        const voiceUrl = await generateVoice(norm, { engine: pref.engine, voice: pref.voice, speed: pref.speed, pitch: pref.pitch });
 
         await bot.sendMessage(chatId,
-
 `
-🔤 Fonemlər: ${phonemes.join(" ")}
-
 📚 Hecalar: ${syllables.join("-")}
-
-🌱 Kök: ${morph.root}
-
-✂️ Şəkilçilər: ${morph.suffixes.join("-") || "yoxdur"}
+🔎 Kök: ${morph.root}
+✂️ Şəkilçilər: ${morph.suffixes.join("-")||"yoxdur"}
+🔤 Fonemlər: ${phonemes.join(" ")}
 `
         );
 
-        await bot.sendVoice(chatId,voiceUrl);
+        await bot.sendVoice(chatId, voiceUrl);
 
     }catch(err){
-
-        console.log("BOT ERROR:",err);
-
+        console.log("BOT ERROR:", err);
     }
 
 });
