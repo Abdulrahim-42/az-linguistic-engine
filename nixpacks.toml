@@ -1,14 +1,21 @@
+# Nixpacks Configuration for AZ Linguistic Engine
+
+# Setup Phase: Install Node.js and Python
 [phases.setup]
 nixPkgs = ["nodejs", "python311", "python311Packages.pip", "python311Packages.virtualenv"]
 
+# Install Phase: Install dependencies for both services
 [phases.install]
 cmds = [
     "cd AZ-AI-ECOSYSTEM/node-api && npm install",
     "cd AZ-AI-ECOSYSTEM/python-engine && python3 -m venv venv && . venv/bin/activate && pip install -r requirements.txt"
 ]
 
+# Build Phase: No build needed for now, but keeping it empty ensures structure
 [phases.build]
 cmds = []
 
+# Start Phase: Run both services in parallel
+# Note: Railway expects a single command. We use '&' to run Python in background.
 [start]
 cmd = "cd AZ-AI-ECOSYSTEM/python-engine && . venv/bin/activate && python -m uvicorn api.server:app --host 0.0.0.0 --port 5001 & cd AZ-AI-ECOSYSTEM/node-api && node src/index.js"
