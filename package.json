@@ -1,0 +1,12 @@
+{
+  "name": "az-linguistic-engine",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "cd AZ-AI-ECOSYSTEM/node-api && node src/index.js",
+    "postinstall": "cd AZ-AI-ECOSYSTEM/node-api && npm install"
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=14"
+  }
+}
