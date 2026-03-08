@@ -42,8 +42,6 @@ if (bot) {
             const text = msg.text.trim();
             if (text.length === 0) return;
 
-            // Handle specific commands that are not /start
-            // If it's /start, onText will handle it, but we can also ignore it here to avoid double reply
             if (text.startsWith("/start")) return;
 
             console.log(`Received message from ${chatId}: ${text}`);
@@ -97,20 +95,11 @@ if (bot) {
                 return;
             }
 
-            // --- TEXT PROCESSING ---
-            // If it starts with /, it might be an unknown command, ignore or warn
-            if (text.startsWith("/")) {
-                // Unknown command, ignore
-                return;
-            }
+            if (text.startsWith("/")) return;
 
             // 1. Analyze Text (Python)
-            // Use try-catch for analysis independently so if it fails, TTS still runs
+            // We use 'await' here so bot sends text analysis FIRST
             try {
-                // Send typing action only if we are going to send text
-                // bot.sendChatAction(chatId, "typing"); 
-                // Actually typing is good.
-                
                 console.log(`Analyzing text: ${text}`);
                 const analysisResults = await analyze(text);
                 console.log("Analysis results received");
@@ -124,20 +113,18 @@ if (bot) {
                         response += `SYLLABLES: \`${w.syllables ? w.syllables.join("-") : "-"}\`\n`;
                         response += `PHONEMES: /${w.phonemes ? w.phonemes.join("") : ""}/\n\n`;
                     });
-                    // Using Markdown (v1) syntax carefully or just text
+                    
+                    // Send text analysis and WAIT for it to be sent
                     await bot.sendMessage(chatId, response, { parse_mode: "Markdown" });
                 } else {
-                   // Empty analysis or error format?
                    console.log("Analysis returned empty array or invalid format");
                 }
             } catch (analyzeErr) {
                 console.error("Analysis Error:", analyzeErr);
-                // Don't stop, proceed to TTS
-                // Maybe inform user?
-                // bot.sendMessage(chatId, "Analiz xətası: " + analyzeErr.message);
+                // Optionally notify user about analysis failure, but still try audio
             }
 
-            // 2. Generate Voice
+            // 2. Generate Voice (after text is sent)
             const pref = preferences.get(chatId) || {};
             bot.sendChatAction(chatId, "upload_voice");
             
@@ -151,6 +138,7 @@ if (bot) {
             console.log(`Voice generated: ${voiceUrl ? "Yes" : "No"}`);
             
             if (voiceUrl) {
+                // Send voice as a reply to the text analysis if possible, but here just sending to chat
                 await bot.sendVoice(chatId, voiceUrl);
             } else {
                 bot.sendMessage(chatId, "Səs yaradıla bilmədi.");
@@ -163,7 +151,6 @@ if (bot) {
     });
 
     bot.on("polling_error", (error) => {
-        // Suppress known polling errors that spam console
         if (error.code === "ETELEGRAM" && error.message.includes("409 Conflict")) {
              console.error("Polling Conflict: Another instance is running!");
         } else {
