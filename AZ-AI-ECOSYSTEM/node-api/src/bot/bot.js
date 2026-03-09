@@ -111,7 +111,8 @@ if (bot) {
                         response += `ROOT: \`${w.root || "-"}\`\n`;
                         response += `SUFFIXES: \`${w.suffixes && w.suffixes.length ? w.suffixes.join("+") : "-"}\`\n`;
                         response += `SYLLABLES: \`${w.syllables ? w.syllables.join("-") : "-"}\`\n`;
-                        response += `PHONEMES: /${w.phonemes ? w.phonemes.join("") : ""}/\n\n`;
+                        response += `PHONEMES: /${w.phonemes ? w.phonemes.join("") : ""}/\n`;
+                        response += `STRESS (Vurğu): ${w.stress_index}-ci heca\n\n`;
                     });
                     
                     // Send text analysis and WAIT for it to be sent
