@@ -3,4 +3,9 @@ uvicorn
 pydantic
 python-multipart
 requests
+numpy
+soundfile
+torch==2.1.2
+torchaudio==2.1.2
+TTS
 edge-tts

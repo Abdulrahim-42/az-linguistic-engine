@@ -97,32 +97,53 @@ if (bot) {
 
             if (text.startsWith("/")) return;
 
+            // Inform user we are working (for long texts)
+            if (text.split(" ").length > 3) {
+                 await bot.sendMessage(chatId, "Uzun mətn emal edilir... (30-60 saniyə çəkə bilər) ⏳");
+            }
+
             // 1. Analyze Text (Python)
             // We use 'await' here so bot sends text analysis FIRST
             try {
-                console.log(`Analyzing text: ${text}`);
+                await bot.sendChatAction(chatId, "typing"); // Show typing status
+                console.log(`Analyzing text: "${text}"`);
+                
                 const analysisResults = await analyze(text);
-                console.log("Analysis results received");
+                // console.log("Analysis results received:", JSON.stringify(analysisResults).substring(0, 100) + "...");
                 
                 if (Array.isArray(analysisResults) && analysisResults.length > 0) {
                     let response = "";
                     analysisResults.forEach(w => {
-                        response += `📖 *Söz*: ${w.word}\n`;
-                        response += `ROOT: \`${w.root || "-"}\`\n`;
-                        response += `SUFFIXES: \`${w.suffixes && w.suffixes.length ? w.suffixes.join("+") : "-"}\`\n`;
-                        response += `SYLLABLES: \`${w.syllables ? w.syllables.join("-") : "-"}\`\n`;
+                        // Escape Markdown characters to avoid 400 Bad Request
+                        const safeWord = (w.word || "").replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+                        const safeRoot = (w.root || "-").replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+                        const safeSuffixes = (w.suffixes && w.suffixes.length ? w.suffixes.join("+") : "-").replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+                        const safeSyllables = (w.syllables ? w.syllables.join("-") : "-").replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+                        
+                        response += `📖 *Söz*: ${safeWord}\n`;
+                        response += `ROOT: \`${safeRoot}\`\n`;
+                        response += `SUFFIXES: \`${safeSuffixes}\`\n`;
+                        response += `SYLLABLES: \`${safeSyllables}\`\n`;
                         response += `PHONEMES: /${w.phonemes ? w.phonemes.join("") : ""}/\n`;
                         response += `STRESS (Vurğu): ${w.stress_index}-ci heca\n\n`;
                     });
                     
                     // Send text analysis and WAIT for it to be sent
-                    await bot.sendMessage(chatId, response, { parse_mode: "Markdown" });
+                    try {
+                        await bot.sendMessage(chatId, response, { parse_mode: "MarkdownV2" });
+                    } catch (mdError) {
+                         console.error("Markdown Send Error:", mdError.message);
+                         // Fallback to plain text if Markdown fails
+                         await bot.sendMessage(chatId, response.replace(/[*`\\]/g, ''));
+                    }
+
                 } else {
                    console.log("Analysis returned empty array or invalid format");
+                   await bot.sendMessage(chatId, "Analiz nəticəsi boş oldu.");
                 }
             } catch (analyzeErr) {
                 console.error("Analysis Error:", analyzeErr);
-                // Optionally notify user about analysis failure, but still try audio
+                await bot.sendMessage(chatId, "Mətn analizi zamanı xəta baş verdi: " + analyzeErr.message);
             }
 
             // 2. Generate Voice (after text is sent)
@@ -130,19 +151,48 @@ if (bot) {
             bot.sendChatAction(chatId, "upload_voice");
             
             console.log(`Generating voice for: ${text}`);
-            const voiceUrl = await generateVoice(text, { 
+            const result = await generateVoice(text, { 
                 engine: pref.engine, 
                 voice: pref.voice, 
                 speed: pref.speed, 
                 pitch: pref.pitch 
             });
-            console.log(`Voice generated: ${voiceUrl ? "Yes" : "No"}`);
+            
+            // Handle new object return format { filePath, engineType } or legacy filePath
+            let voiceUrl = null;
+            let engineType = "unknown";
+            
+            if (result && typeof result === 'object' && result.filePath) {
+                voiceUrl = result.filePath;
+                engineType = result.engineType;
+            } else if (typeof result === 'string') {
+                voiceUrl = result;
+            }
+
+            console.log(`Voice generated: ${voiceUrl ? "Yes" : "No"} (${engineType})`);
             
             if (voiceUrl) {
-                // Send voice as a reply to the text analysis if possible, but here just sending to chat
-                await bot.sendVoice(chatId, voiceUrl);
+                // Prepare caption based on engine type
+                let caption = "";
+                if (engineType === "xtts") {
+                    caption = "🎙️ Sizin Səsiniz (Voice Cloning)";
+                } else if (engineType === "edge-tts") {
+                    caption = "🤖 Standart Səs (Microsoft Neural)";
+                } else if (engineType === "gtts") {
+                    caption = "📢 Google Səsi";
+                }
+
+                // WAV files are not supported by sendVoice (requires OGG/OPUS), so we use sendAudio
+                try {
+                    await bot.sendAudio(chatId, voiceUrl, { caption: caption });
+                    
+                    // Cleanup tmp files? (Optional, maybe later)
+                } catch (sendErr) {
+                    console.error("SendAudio Error:", sendErr.message);
+                    await bot.sendMessage(chatId, "Səs faylını göndərərkən xəta baş verdi.");
+                }
             } else {
-                bot.sendMessage(chatId, "Səs yaradıla bilmədi.");
+                await bot.sendMessage(chatId, "Səs yaradıla bilmədi (Server xətası).");
             }
 
         } catch (err) {
