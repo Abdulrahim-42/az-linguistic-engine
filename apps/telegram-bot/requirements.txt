@@ -1,0 +1,7 @@
+python-telegram-bot
+python-dotenv
+pydub
+requests
+cloudinary
+psycopg[binary]
+audioop-lts; python_version >= "3.13"

@@ -1,0 +1,17 @@
+fastapi
+uvicorn
+pydantic
+python-multipart
+requests
+numpy
+soundfile
+pydub
+torch
+torchaudio
+torchcodec
+TTS
+transformers==4.41.2
+edge-tts
+cloudinary
+psycopg[binary]
+webrtcvad-wheels
