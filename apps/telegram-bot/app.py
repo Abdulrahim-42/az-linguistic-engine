@@ -230,11 +230,14 @@ async def admin_reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await admin_access_module.start_admin_reset(update, context, session)
 
 
+from telegram.request import HTTPXRequest
+
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN or TELEGRAM_TOKEN is missing in the root .env file.")
 
-    application = Application.builder().token(BOT_TOKEN).post_init(on_startup).build()
+    request = HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)
+    application = Application.builder().token(BOT_TOKEN).request(request).post_init(on_startup).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("menu", menu))
     application.add_handler(CommandHandler("ping", ping))
@@ -246,7 +249,8 @@ def main():
     application.add_error_handler(on_error)
 
     print("Unified Telegram bot skeleton is running...")
-    application.run_polling()
+    application.run_polling(bootstrap_retries=5)
+
 
 
 if __name__ == "__main__":

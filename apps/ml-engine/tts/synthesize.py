@@ -3,7 +3,12 @@ import sys
 import tempfile
 import asyncio
 from pathlib import Path
-import torch
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
 from pydub import AudioSegment
 from services.final_engine_service import get_final_gender_engine_state
 from services.profile_memory_service import (
@@ -30,7 +35,7 @@ except ImportError as e:
 
 # Global TTS model instance
 xtts_model = None
-_original_torch_load = torch.load
+_original_torch_load = torch.load if torch is not None else None
 TTS_HOME_DIR = Path(__file__).resolve().parents[1] / "data" / "tts-home"
 TTS_HOME_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("TTS_HOME", str(TTS_HOME_DIR))
@@ -53,7 +58,7 @@ inject_shared_ffmpeg_path()
 
 def load_xtts_model():
     global xtts_model
-    if not TTS_IMPORTED:
+    if not TTS_IMPORTED or torch is None:
         return None
         
     if xtts_model is None:
@@ -85,7 +90,7 @@ def prime_xtts_runtime():
 
 
 def patch_torch_load_for_xtts():
-    if getattr(torch.load, "_az_speech_xtts_patch", False):
+    if torch is None or getattr(torch.load, "_az_speech_xtts_patch", False):
         return
 
     def _patched_torch_load(*args, **kwargs):
@@ -110,7 +115,7 @@ def resolve_profile_voice(profile_key, speaker_wav):
     return speaker_wav, engine_name
 
 
-def synthesize_voice(text, speaker_wav=None, profile_key="default_female"):
+def _synthesize_with_xtts(text, speaker_wav=None, profile_key="default_female"):
     speaker_wav, selected_engine_name = resolve_profile_voice(profile_key, speaker_wav)
 
     if isinstance(speaker_wav, list):
@@ -169,3 +174,64 @@ def synthesize_voice(text, speaker_wav=None, profile_key="default_female"):
             return None, "error"
 
     return None, "error"
+
+
+EDGE_TTS_VOICES = {
+    "male": "az-AZ-BabekNeural",
+    "female": "az-AZ-BanuNeural",
+}
+
+
+def edge_tts_synthesize(text, gender="female"):
+    import edge_tts
+
+    voice = EDGE_TTS_VOICES.get(gender, EDGE_TTS_VOICES["female"])
+    print(f"Synthesizing with Edge-TTS fallback: {voice} ...")
+
+    mp3_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp3")
+    mp3_tmp.close()
+    wav_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+    wav_tmp.close()
+
+    async def _run():
+        communicate = edge_tts.Communicate(text, voice)
+        with open(mp3_tmp.name, "wb") as handle:
+            async for chunk in communicate.stream():
+                if chunk.get("type") == "audio":
+                    handle.write(chunk["data"])
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(_run())
+    finally:
+        loop.close()
+
+    try:
+        audio = AudioSegment.from_file(mp3_tmp.name, format="mp3")
+        audio.export(wav_tmp.name, format="wav")
+    finally:
+        try:
+            os.remove(mp3_tmp.name)
+        except OSError:
+            pass
+
+    return wav_tmp.name
+
+
+def synthesize_voice(text, speaker_wav=None, profile_key="default_female"):
+    if not text or not text.strip():
+        return None, "error"
+
+    try:
+        audio_file, engine_name = _synthesize_with_xtts(text, speaker_wav, profile_key)
+        if audio_file:
+            return audio_file, engine_name
+    except Exception as exc:
+        print(f"XTTS path unavailable: {exc}")
+
+    gender = "male" if profile_key == "default_male" else "female"
+    try:
+        return edge_tts_synthesize(text, gender), "edge-tts-az"
+    except Exception as exc:
+        print(f"Edge-TTS fallback failed: {exc}")
+        return None, "error"
