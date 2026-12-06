@@ -12,3 +12,4 @@ cloudinary
 psycopg[binary]
 webrtcvad-wheels
 edge-tts
+yt-dlp

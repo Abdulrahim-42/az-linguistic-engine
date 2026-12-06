@@ -46,6 +46,8 @@ data/telegram-collector-dataset/
 docs/                ← 22 files: architecture.md, status-roadmap.md, dataset-schema.md,
                        server-*.md (obsolete-ish: no server now), *.sql migrations
 run/RUN.md           ← how to run (Linux, py3.12)
+run/backup.sh        ← 3-2-1 backup: tar data+docs → ~/az-backups (+sha256)
+apps/ml-engine/tools/youtube_ingest.py ← 2nd ingest door: URL/local → split → records.csv + provenance (report §7 gateway)
 artifacts/           ← generated: manifests, trainer state, final-engines (git-ignored)
 ```
 
@@ -134,17 +136,11 @@ Telegram user ⇄ telegram-bot (polling) ──POST 127.0.0.1:5001/tts──▶ 
 | 15 Security | zero-trust | 🔴 token-in-log | rotate token, .env.example, hashed admin PIN |
 | 16-18 Business/Risk/Gov | — | docs/ habit ✅ | gap-analysis doc |
 
-## 9. Priorities (refurbishment order)
+## 9. Priorities → single source: `docs/engine-build-recipe.md` (S0-S4, T1-T3)
 
-1. 🔴 Rotate leaked Telegram token; verify `.gitignore` fully applied; commit pending files
-2. 🔴 Install/start PostgreSQL OR drop DB-dependent flows temporarily; make `/training/readiness` not 500
-3. 🟡 `pip install torch` (CPU) in ml-engine → wire **`facebook/mms-tts-azj`** as `mms-az-vits` engine (doc §9 aligned)
-4. 🟡 Engine compare test: Edge vs MMS-az → pick winner (user listens)
-5. 🟢 Reach 100 approved (10 male / 10 female threshold), then 1000
-6. 🟢 `docs/azlingobot-gap-analysis.md` for the government-facing bridge narrative
-7. ⬜ STT seed (whisper-az fine-tune on collected pairs) = contribution to doc Phase 2
+Order: S0 frontend + S1 collect (now) → S2 QC + GPU (month 2) → S3 TTS-from-scratch (month 3-5) → S4 MOS + T2 STT. Baseline: audio=0, prompts=155, GPU=0, server=0 (verified 2026-12-06).
 
 ## 10. Changelog (max 5)
 
-- 2026-10-13: py3.12 migration complete; ffmpeg 7.0.2; transformers→ml-engine venv; token leak in logs found
-- 2026-12-04: created AGENTS.md after AzlingoBot doc review (18-branch gap map)
+- 2026-12-06: +youtube_ingest.py (tested: local 3/3, real YT 10/10 segments), +run/backup.sh, yt-dlp in lite reqs; corpus baseline: 10 unlabelled YT segments, prompts=155
+- 2026-12-04: created AGENTS.md after AzlingoBot doc review (18-branch gap map); +engine-build-recipe.md, +sovereignty-position.md (Door A/B, quarantine gate)
