@@ -32,7 +32,7 @@ apps/
     tts/synthesize.py← ENGINE ROUTER: XTTS→Edge fallback chain
     nlp/             ← phoneme.py (AZ G2P, IPA) + syllable/morphology/lemma/tokenizer = STUBS ~250 LOC
     pipeline/        ← orchestrator + dataset_loader + feature_builder + speaker_profile_builder
-    services/        ← 9 services: training(620L) synthesis_trainer(573, STUB) processing(420) final_engine(417) profile_memory(363) dataset_consistency(197) analyzer config
+    services/        ← 11 services: training(620L) synthesis_trainer(573, STUB) processing(420) final_engine(417) profile_memory(363) dataset_consistency(197) analyzer config + gemini_service + youtube_pipeline_service
     data/tts-home/   ← TTS_HOME model cache
     requirements-lite.txt      ← active py3.12 deps
     requirements-xtts-runtime.txt ← legacy py3.11+XTTS, do not install on 3.12
@@ -96,13 +96,14 @@ Telegram user ⇄ telegram-bot (polling) ──POST 127.0.0.1:5001/tts──▶ 
 | Edge-TTS | ✅ works | after ffmpeg 7.0.2 installed 2026-10 |
 | ML venv | ⚠️ | transformers 5.19.0 + soundfile installed, **NO torch** → MMS unusable; transformers 5.x ≠ pinned 4.41.2 |
 | Bot venv | ✅ | clean (stray transformers/soundfile removed) |
-| PostgreSQL | ❌ **not installed** | `/training/readiness` = HTTP 500; collection saves broken `[?]` |
-| XTTS | ❌ dead | was py3.11-only; user upgraded to 3.12 |
-| Dataset | 12 approved male, 0 female `[?]` (as of Oct 2026 docs) |
+| PostgreSQL | ✅ installed | psql 16.15 local; `az_speech_ml` + 7 migrations applied 2026-12-07 (user `az_speech`, pw `CHANGE_ME`) `[?]` |
+| XTTS | ❌ dead on local py3.12 | university-server deploy (Mar 2026) still runs py3.11+XTTS → **stale, conflicts with local bot** `[?]` |
+| Dataset | 0 local approved | 155 prompts; **TEMPORARY storage: audio → private TG channel** `-1005832912899`, `run/fetch-corpus.py` restores (2026-12-08 fixed: file-download URL was 404 — correct form `/file/bot<token>/<path>`) |
 | STT | ❌ none | only webrtcvad VAD. Whisper/MMS-ASR absent |
 | Trainer | stub | fake metrics `loss, speaker_consistency_score…` |
+| Gemini | ✅ working | key in `.env` (2026-12-07). Models: **`gemini-3.6-flash`** best AZ output but small daily free quota (~20 calls); **`gemini-3.5-flash-lite`** = backup pool; `gemini-2.5-*` = RETIRED for new keys (404); `gemini-3.5-transcribe` quota dies fast. First YT video `tBgBTnMEPLo` → **49/50 transcribed** (`unverified_gemini`) |
 | git | ⚠️ uncommitted | `.gitignore`, `synthesize.py`, `app.py`, `RUN.md`, `requirements-lite.txt`, `local-base-schema.sql` pending `[?]` |
-| Secrets | 🔴 | bot token existed in `telegram-bot.log` 60× → **rotate token in @BotFather** |
+| Secrets | 🔴→✅ | old bot token leaked (logs + `origin/python-integration` .env) → **rotated 2026-12-07** `[?]` |
 | README | ⚠️ | absolute `c:/Users/ASUS/...` links broken |
 
 ## 7. Rules (binding for every AI + human)
@@ -142,5 +143,8 @@ Order: S0 frontend + S1 collect (now) → S2 QC + GPU (month 2) → S3 TTS-from-
 
 ## 10. Changelog (max 5)
 
+- 2026-12-08: **Auto-storage pipeline**: YT ingest uploads every kept segment to TG storage channel *during* the split loop (per-segment `storage_file_id`+`sha256` in provenance, incremental writes) — Gemini optional; **splitter fix**: recursive ≤20s slicing (was: cut-once-then-drop → 13-min video lost 93%, now 99.6% kept) + zero-pause audio fallback (pydub returns [] → whole file sliced); re-ingest carries over only on identical sha256 + clears stale records.csv text + **preserves `speaker_gender`** (was: wiped on re-ingest); fixed `fetch-corpus.py` download URL bug (`/file/bot<token>/path`, 404 since day 1) + provenance restore; **+Transkript Yoxla** (human-verify §8): `GET/POST /youtube/transcripts/pending|verify` + admin button, approve→`verified_human` / reject→text erased (re-transcribable); **+auto-gender**: Gemini 2-sample consensus labels `speaker_gender` per video (`/youtube/gender/autolabel|videos/gender|videos/unlabeled`, inconclusive→human asks in TX flow, `Səsi dəyiş` override), YT verified segments now **merge into readiness** (`contrib` crowd/YouTube breakdown, unlabeled-gender fills total only); **job-gate fix**: `get_training_readiness()` now auto-merges YT when called without `yt` (create-job/manifests were crowd-only → refused despite `Bəli`) + restored 7 crowd audios from TG via `run/fetch-corpus.py` (local files were gone → prepare=0 → job never inserted; sub1 has no processed_file_id → 6/7 prepared)
+- 2026-12-07: Admin **YouTube section** + Gemini (owner-approved exception §8): `POST /youtube/ingest|/youtube/transcribe|/transcribe/upload|/transcribe/file`, +`gemini_service`, +`youtube_pipeline_service`, bot `BTN_YOUTUBE` (super_admin: paste link → split → transcribe), `submissions.gemini_transcript+transcript_status` (approve=verify_human); fixed youtube_ingest 32-bit gate bug + temp-dir leak + re-ingest dedup; first full run: `tBgBTnMEPLo` 49/50 transcribed (3.6-flash → flash-lite fallback, per-segment persistence, 429 backoff)
+- 2026-12-07: TEMPORARY TG-primary storage: audio → private channel `-1005832912899` (file_ids in submissions, +`docs/telegram-storage-migration.sql`, +`run/fetch-corpus.py`, admin review streams from TG); +edge-tts 7.4.2 (403 fix); local PG16 created+seeded; backup.sh uploads to TG
 - 2026-12-06: +youtube_ingest.py (tested: local 3/3, real YT 10/10 segments), +run/backup.sh, yt-dlp in lite reqs; corpus baseline: 10 unlabelled YT segments, prompts=155
 - 2026-12-04: created AGENTS.md after AzlingoBot doc review (18-branch gap map); +engine-build-recipe.md, +sovereignty-position.md (Door A/B, quarantine gate)

@@ -42,3 +42,6 @@ DB_CONFIG = {
     "user": os.getenv("DB_USER", "postgres"),
 }
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
+
+# TEMPORARY (until university server): audio stored in this private Telegram channel
+TELEGRAM_STORAGE_CHAT_ID = os.getenv("TELEGRAM_STORAGE_CHAT_ID", "")

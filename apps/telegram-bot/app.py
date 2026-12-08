@@ -161,6 +161,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if handled:
             return
 
+    if session["mode"] == "admin_tx_review":
+        handled = await admin_review_module.handle_tx_review_action(update, context, session)
+        if handled:
+            return
+
     if session["mode"] == "tts":
         choice_message = tts_module.apply_voice_choice(session, text)
         if choice_message:

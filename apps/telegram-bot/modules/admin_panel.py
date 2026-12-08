@@ -1,3 +1,5 @@
+import asyncio
+
 from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
@@ -13,6 +15,8 @@ BTN_DATASET_SUMMARY = "Dataset Summary"
 BTN_CREATE_TRAINING = "Training Job Yarat"
 BTN_TRAINING_STATUS = "Training Status"
 BTN_SYNTHESIS_TRAINER_STATUS = "Synthesis Trainer Status"
+BTN_YOUTUBE = "YouTube İngest"
+BTN_TX_REVIEW = "Transkript Yoxla"
 BTN_CHANGE_PIN = "PIN-i Dəyiş"
 BTN_LOGOUT = "Çıxış"
 
@@ -34,14 +38,17 @@ STATE_REVIEW = "admin_review"
 STATE_ADMINS = "admin_admins"
 STATE_CHANGE_PIN = "admin_change_pin"
 STATE_CHANGE_PIN_CONFIRM = "admin_change_pin_confirm"
+STATE_YOUTUBE = "admin_youtube"
+STATE_TX_REVIEW = "admin_tx_review"
 
 
 def build_admin_menu(role: str):
     rows = [[BTN_REVIEW], [BTN_USERS], [BTN_DATASET_SUMMARY], [BTN_CHANGE_PIN, BTN_LOGOUT], [BTN_ML, BTN_TTS]]
     if role == "super_admin":
         rows.insert(3, [BTN_CREATE_TRAINING, BTN_TRAINING_STATUS])
-        rows.insert(4, [BTN_SYNTHESIS_TRAINER_STATUS])
-        rows.insert(5, [BTN_ADMINS])
+        rows.insert(4, [BTN_SYNTHESIS_TRAINER_STATUS, BTN_YOUTUBE])
+        rows.insert(5, [BTN_TX_REVIEW])
+        rows.insert(6, [BTN_ADMINS])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
@@ -157,6 +164,33 @@ async def show_training_status(update: Update, session: dict):
     await update.message.reply_text(
         ml_engine_service.build_training_status_text(payload),
         reply_markup=build_admin_menu(session.get("admin_role", "admin")),
+    )
+
+
+async def process_youtube_url(update: Update, session: dict, url: str):
+    """Ingest a YouTube URL, then Gemini-transcribe the segments (sovereignty §8)."""
+    role = session.get("admin_role", "admin")
+    await update.message.reply_text(
+        "YouTube ingest başladı — yükləmə və bölünmə bir neçə dəqiqə çəkə bilər..."
+    )
+
+    # Run in a thread: download+split blocks (and can take minutes)
+    payload = await asyncio.to_thread(ml_engine_service.ingest_youtube, url)
+    await update.message.reply_text(ml_engine_service.build_youtube_ingest_text(payload))
+
+    if payload and payload.get("status") == "ok" and payload.get("segments_kept", 0) > 0:
+        await update.message.reply_text(
+            "Gemini transkripsiya başladı... (free tier, bir neçə dəqiqə)"
+        )
+        transcribe_payload = await asyncio.to_thread(
+            ml_engine_service.transcribe_youtube, payload["video_id"]
+        )
+        await update.message.reply_text(
+            ml_engine_service.build_youtube_transcribe_text(transcribe_payload)
+        )
+
+    await update.message.reply_text(
+        "Növbəti linki göndərin və ya qayıdın:", reply_markup=build_admin_menu(role)
     )
 
 
@@ -364,9 +398,31 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         await show_synthesis_trainer_status(update, session)
         return True
 
+    if role == "super_admin" and text == BTN_YOUTUBE:
+        push_admin_state(session, STATE_YOUTUBE)
+        await update.message.reply_text(
+            "YouTube bölməsi açıldı.\n\n"
+            "İndi YouTube linkini yazın, məsələn:\n"
+            "https://www.youtube.com/watch?v=...\n\n"
+            "Link göndərildikdən sonra video yüklənəcək, segmentlərə "
+            " bölünəcək və Gemini transkripsiya ediləcək.\n\n"
+            "Çıxış üçün `Admin Panelə Qayıt` düyməsinə basın."
+        )
+        return True
+
     if text == BTN_CHANGE_PIN:
         push_admin_state(session, STATE_CHANGE_PIN)
         await update.message.reply_text("Yeni admin PIN daxil edin. Ləğv etmək üçün `Back Admin Panel` yazın.", parse_mode="Markdown")
+        return True
+
+    if role == "super_admin" and text == BTN_TX_REVIEW:
+        push_admin_state(session, STATE_TX_REVIEW)
+        session.pop("tx_current", None)
+        session.pop("tx_skipped", None)  # fresh start on every entry
+        session.pop("tx_gender_auto_done", None)
+        session.pop("tx_gender_video", None)
+        from modules import admin_review as admin_review_module
+        await admin_review_module.show_next_tx_review(update, context, session)
         return True
 
     if text == BTN_LOGOUT:
@@ -401,6 +457,18 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         if text == BTN_USER_TO_ADMIN:
             await promote_current_user_to_admin(update, session)
             return True
+
+    if mode == STATE_YOUTUBE:
+        lowered = text.lower()
+        if "youtu.be/" in lowered or "youtube.com/" in lowered or lowered.startswith("http"):
+            await process_youtube_url(update, session, text)
+            return True
+        await update.message.reply_text(
+            "Bu YouTube linki deyil. ✅ Nümunə:\n"
+            "https://www.youtube.com/watch?v=VIDEO_ID\n\n"
+            "Yenidən cəhd edin və ya çıxış üçün `Admin Panelə Qayıt` basın."
+        )
+        return True
 
     if role == "super_admin":
         if text == BTN_ADMINS:

@@ -1,6 +1,12 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, File, UploadFile
 from pydantic import BaseModel
-import base64, os, sys, traceback
+import base64, logging, os, sys, traceback
+
+# Make app-level progress logs (Gemini retries, ingest steps) visible in uvicorn output
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
 
 # Add parent directory to path
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
@@ -13,6 +19,7 @@ except ImportError as e:
     TTS_AVAILABLE = False
     
 from services.analyzer_service import analyze_text
+from services import gemini_service, youtube_pipeline_service
 from services.dataset_consistency_service import (
     list_missing_processed_submissions,
     repair_missing_processed_submissions,
@@ -92,6 +99,8 @@ class TrainingReadinessResult(BaseModel):
     thresholds: dict
     missing: dict
     message: str
+    youtube: dict | None = None  # corpus_stats() — YouTube contribution info
+    contrib: dict | None = None  # crowd vs youtube breakdown of approved_*
 
 
 class TrainingStatusJob(BaseModel):
@@ -279,6 +288,100 @@ class FinalEngineEvaluationResult(BaseModel):
     recommendations: list[str]
     evaluated_at: str | None = None
 
+
+# --- YouTube + Gemini (owner-approved exception: sovereignty-position.md §8) ---
+
+class YoutubeIngestReq(BaseModel):
+    url: str
+    max_segments: int = 50
+    speaker_id: str = "youtube"
+
+
+class YoutubeSegment(BaseModel):
+    path: str
+    duration_s: float | None = None
+    passed_gate: bool = True
+    rms: float | None = None
+    peak: float | None = None
+    transcript: str | None = None
+    transcript_status: str | None = None
+    storage_file_id: str | None = None
+    storage_status: str | None = None
+
+
+class YoutubeIngestResult(BaseModel):
+    status: str
+    url: str | None = None
+    video_id: str | None = None
+    title: str | None = None
+    raw: str | None = None
+    segments_kept: int = 0
+    segments_total: int = 0
+    provenance: str | None = None
+    segments: list[YoutubeSegment] = []
+    storage_enabled: bool = False
+    uploaded: int = 0
+    upload_failed: int = 0
+    already_stored: int = 0
+    note: str | None = None
+    error: str | None = None
+
+
+class YoutubeTranscribeReq(BaseModel):
+    video_id: str
+    limit: int | None = None
+    force: bool = False
+
+
+class YoutubeTranscribeResult(BaseModel):
+    status: str
+    video_id: str | None = None
+    title: str | None = None
+    total: int = 0
+    transcribed: int = 0
+    failed: int = 0
+    message: str | None = None
+    error: str | None = None
+
+
+class TranscriptItem(BaseModel):
+    video_id: str | None = None
+    title: str | None = None
+    path: str
+    transcript: str = ""
+    duration_s: float | None = None
+    storage_file_id: str | None = None
+
+
+class TranscriptPendingResult(BaseModel):
+    status: str
+    total: int = 0
+    items: list[TranscriptItem] = []
+    error: str | None = None
+
+
+class TranscriptVerifyReq(BaseModel):
+    video_id: str
+    path: str
+    action: str  # approve | reject
+
+
+class TranscriptVerifyResult(BaseModel):
+    status: str
+    action: str | None = None
+    video_id: str | None = None
+    path: str | None = None
+    transcript_status: str | None = None
+    error: str | None = None
+
+
+class TranscribeResult(BaseModel):
+    status: str  # ok | not_configured | failed
+    text: str | None = None
+    error: str | None = None
+    unverified: bool = True  # candidate until a human verifies (sovereignty §8)
+
+
 app = FastAPI()
 
 @app.post("/tts")
@@ -377,7 +480,15 @@ def create_training(req: TrainingJobReq):
 
 @app.get("/training/readiness", response_model=TrainingReadinessResult)
 def training_readiness():
-    return get_training_readiness()
+    yt = None
+    try:
+        # YouTube corpus: verified segments merge into readiness (gender-labeled)
+        yt = youtube_pipeline_service.corpus_stats()
+    except Exception:
+        traceback.print_exc()
+    result = get_training_readiness(yt=yt)
+    result["youtube"] = yt
+    return result
 
 
 @app.get("/training/status", response_model=TrainingStatusResult)
@@ -507,3 +618,137 @@ def synthesis_trainer_status(
         dataset_version=dataset_version,
         training_dir=training_dir,
     )
+
+
+# --- YouTube + Gemini endpoints (owner-approved exception: sovereignty §8) ---
+
+@app.post("/youtube/ingest", response_model=YoutubeIngestResult)
+def youtube_ingest(req: YoutubeIngestReq):
+    """Download a YouTube URL and split it into segments (tools/youtube_ingest.py)."""
+    try:
+        return youtube_pipeline_service.ingest_url(
+            req.url, max_segments=req.max_segments, speaker_id=req.speaker_id
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return YoutubeIngestResult(status="failed", url=req.url, error=str(exc)[:500])
+
+
+@app.post("/youtube/transcribe", response_model=YoutubeTranscribeResult)
+def youtube_transcribe(req: YoutubeTranscribeReq):
+    """Gemini-transcribe all kept segments of an ingested video (candidate text)."""
+    result = youtube_pipeline_service.transcribe_video(
+        req.video_id, limit=req.limit, force=req.force
+    )
+    return YoutubeTranscribeResult(**result)
+
+
+@app.get("/youtube/transcripts/pending", response_model=TranscriptPendingResult)
+def youtube_transcripts_pending(limit: int = 300):
+    """Segments whose Gemini text still needs human verification (§8 gate)."""
+    try:
+        return TranscriptPendingResult(**youtube_pipeline_service.pending_transcripts(limit))
+    except Exception as exc:
+        traceback.print_exc()
+        return TranscriptPendingResult(status="failed", error=str(exc)[:500])
+
+
+@app.post("/youtube/transcripts/verify", response_model=TranscriptVerifyResult)
+def youtube_transcript_verify(req: TranscriptVerifyReq):
+    """Human verify: approve → verified_human; reject → text erased (re-transcribable)."""
+    try:
+        return TranscriptVerifyResult(
+            **youtube_pipeline_service.verify_transcript(req.video_id, req.path, req.action)
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return TranscriptVerifyResult(status="failed", error=str(exc)[:500])
+
+
+class GenderAutoReq(BaseModel):
+    video_id: str | None = None  # None = all unlabeled videos
+
+
+class GenderAutoResult(BaseModel):
+    status: str
+    attempted: int = 0
+    labeled: int = 0
+    details: list[dict] = []
+    error: str | None = None
+
+
+class GenderSetReq(BaseModel):
+    video_id: str
+    gender: str  # male | female | unknown
+
+
+class GenderSetResult(BaseModel):
+    status: str
+    video_id: str | None = None
+    speaker_gender: str | None = None
+    source: str | None = None
+    error: str | None = None
+
+
+class UnlabeledVideosResult(BaseModel):
+    status: str
+    videos: list[dict] = []
+    error: str | None = None
+
+
+@app.post("/youtube/gender/autolabel", response_model=GenderAutoResult)
+def youtube_gender_autolabel(req: GenderAutoReq):
+    """Gemini auto-labels speaker gender per video (2-sample consensus, §8)."""
+    try:
+        return GenderAutoResult(**youtube_pipeline_service.auto_label_gender(req.video_id))
+    except Exception as exc:
+        traceback.print_exc()
+        return GenderAutoResult(status="failed", error=str(exc)[:500])
+
+
+@app.post("/youtube/videos/gender", response_model=GenderSetResult)
+def youtube_video_gender(req: GenderSetReq):
+    """Manual (human) gender decision for one video."""
+    try:
+        return GenderSetResult(
+            **youtube_pipeline_service.set_video_gender(req.video_id, req.gender)
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return GenderSetResult(status="failed", error=str(exc)[:500])
+
+
+@app.get("/youtube/videos/unlabeled", response_model=UnlabeledVideosResult)
+def youtube_videos_unlabeled():
+    """Videos with kept segments but no speaker_gender decision yet."""
+    try:
+        return UnlabeledVideosResult(
+            status="ok", videos=youtube_pipeline_service.unlabeled_videos()
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return UnlabeledVideosResult(status="failed", error=str(exc)[:500])
+
+
+@app.post("/transcribe/file", response_model=TranscribeResult)
+def transcribe_file(req: AnalyzeReq):
+    """Transcribe a local audio file (path in req.text)."""
+    if not gemini_service.is_configured():
+        return TranscribeResult(status="not_configured", error="GEMINI_API_KEY not set in .env")
+    result = gemini_service.transcribe_file(req.text)
+    if result.get("ok"):
+        return TranscribeResult(status="ok", text=result["text"])
+    return TranscribeResult(status="failed", error=result.get("error"))
+
+
+@app.post("/transcribe/upload", response_model=TranscribeResult)
+async def transcribe_upload(file: UploadFile = File(...)):
+    """Transcribe uploaded audio bytes (used for crowd voices before TG storage)."""
+    if not gemini_service.is_configured():
+        return TranscribeResult(status="not_configured", error="GEMINI_API_KEY not set in .env")
+    data = await file.read()
+    mime = file.content_type or "application/octet-stream"
+    result = gemini_service.transcribe_bytes(data, mime)
+    if result.get("ok"):
+        return TranscribeResult(status="ok", text=result["text"])
+    return TranscribeResult(status="failed", error=result.get("error"))

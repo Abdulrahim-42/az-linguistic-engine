@@ -100,7 +100,16 @@ def _run_training_job_pipeline(*, dataset_version: str, manifest_path: str, prep
     }
 
 
-def get_training_readiness():
+def get_training_readiness(yt: dict | None = None):
+    if yt is None:
+        # every caller (job gate, manifests, summary) must see the SAME merged
+        # numbers — otherwise the gate blocks on crowd-only counts
+        try:
+            from services import youtube_pipeline_service  # noqa: PLC0411
+
+            yt = youtube_pipeline_service.corpus_stats()
+        except Exception:
+            yt = {}
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -125,6 +134,27 @@ def get_training_readiness():
     rejected_total = row.get("rejected_total", 0)
     approved_unknown = row.get("approved_unknown", 0)
 
+    # YouTube contribution: human-verified segments count toward readiness,
+    # gender from the video-level label (gemini_auto or human). Unlabeled-gender
+    # verified segments fill the TOTAL line only (they cannot say kişi/qadın).
+    yt = yt or {}
+    yt_total = int(yt.get("verified") or 0)
+    yt_male = int(yt.get("verified_male") or 0)
+    yt_female = int(yt.get("verified_female") or 0)
+    yt_other = int(yt.get("verified_unknown") or 0) + int(yt.get("verified_unlabeled") or 0)
+    contrib = {
+        "crowd_total": approved_total,
+        "crowd_male": approved_male,
+        "crowd_female": approved_female,
+        "youtube_total": yt_total,
+        "youtube_male": yt_male,
+        "youtube_female": yt_female,
+    }
+    approved_total += yt_total
+    approved_male += yt_male
+    approved_female += yt_female
+    approved_unknown += yt_other
+
     missing_total = max(0, TRAINING_MIN_APPROVED_TOTAL - approved_total)
     missing_male = max(0, TRAINING_MIN_APPROVED_MALE - approved_male)
     missing_female = max(0, TRAINING_MIN_APPROVED_FEMALE - approved_female)
@@ -148,6 +178,7 @@ def get_training_readiness():
             "male": missing_male,
             "female": missing_female,
         },
+        "contrib": contrib,
         "message": build_readiness_message(
             ready_for_training=ready_for_training,
             missing_total=missing_total,

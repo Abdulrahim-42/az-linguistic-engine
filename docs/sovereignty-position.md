@@ -69,3 +69,24 @@ User position: **imported weights are untrusted by default** — an AI owner can
 3. pip packages from official §15 stack are fine — do not flag them as "non-sovereign".
 4. When user says "I will create my own" — interpret as **own weights trained on own corpus**; present Door A / Door B honestly with the data-volume tradeoff, and default to Door A as the end goal for TTS.
 5. Any `from_pretrained` / hub download / phone-home in code = sovereignty bug → report it.
+
+## 8. Owner-approved exception (2026-12-07) — Gemini API
+
+| Key | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Approver | project owner (single-person project, sole authority) |
+| Service | Google Gemini API, free tier, `generativelanguage.googleapis.com` |
+| Scope | **Everything**: (a) transcription of YouTube-ingested segments, (b) transcription of crowd-collected AZ voices |
+| Purpose | T1 transcription assist — produce **candidate** transcripts for human verification |
+| Data leaving machine | audio bytes of YouTube segments (public web content) + collected user voices (contributors consented to collection; this extends processing to a third-party transcriber) |
+| Key storage | `.env` → `GEMINI_API_KEY` (git-never) |
+
+**Rules while this exception is active:**
+
+1. Gemini = transcription assist only. Output is marked `unverified` everywhere (DB `transcript_status`, provenance JSON) and is **never training ground truth until a human verifies it** in admin review.
+2. Free tier only — pipeline handles 429 with backoff (`gemini_service`). Paid tier = new owner approval required.
+3. No government/production traffic may ever be sent. This exception covers corpus building only.
+4. Collection is never blocked by Gemini: transcription failure → logged, skipped, voice still saved.
+5. Owner may revoke this exception at any time; revocation = delete `GEMINI_API_KEY` from `.env`.
+6. All other §2/§7 bans stay in force (Edge-TTS dev-only; no OpenAI/Azure/other hosted APIs).

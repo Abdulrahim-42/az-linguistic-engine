@@ -162,6 +162,10 @@ def get_next_review_submission():
                         s.prompt_text,
                         s.raw_path,
                         s.processed_path,
+                        s.raw_file_id,
+                        s.processed_file_id,
+                        s.gemini_transcript,
+                        s.transcript_status,
                         s.status,
                         s.created_at,
                         u.speaker_id,
@@ -180,6 +184,70 @@ def get_next_review_submission():
                 return cur.fetchone()
     except Exception as exc:
         logger.error("PostgreSQL review lookup failed: %s", exc)
+        return None
+
+
+def set_submission_file_ids(submission_id, raw_file_id, processed_file_id):
+    """Store Telegram file_ids after audio was moved to the storage channel."""
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE submissions
+                    SET raw_file_id = %s,
+                        processed_file_id = %s
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (raw_file_id, processed_file_id, submission_id),
+                )
+                row = cur.fetchone()
+                return row
+    except Exception as exc:
+        logger.error("PostgreSQL file_id update failed: %s", exc)
+        return None
+
+
+def set_submission_transcript(submission_id, transcript, status="unverified_gemini"):
+    """Store a Gemini candidate transcript (sovereignty §8 — human verify still required)."""
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE submissions
+                    SET gemini_transcript = %s,
+                        transcript_status = %s
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (transcript, status, submission_id),
+                )
+                row = cur.fetchone()
+                return row
+    except Exception as exc:
+        logger.error("PostgreSQL transcript update failed: %s", exc)
+        return None
+
+
+def verify_submission_transcript(submission_id):
+    """Mark a Gemini candidate transcript as human-verified (approve action, §8)."""
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE submissions
+                    SET transcript_status = 'verified_human'
+                    WHERE id = %s AND gemini_transcript IS NOT NULL
+                    RETURNING id
+                    """,
+                    (submission_id,),
+                )
+                return cur.fetchone()
+    except Exception as exc:
+        logger.error("PostgreSQL transcript verify failed: %s", exc)
         return None
 
 
