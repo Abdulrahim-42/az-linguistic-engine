@@ -149,7 +149,13 @@ async def show_dataset_summary(update: Update, session: dict):
 
 
 async def create_training_job(update: Update, session: dict):
-    payload = ml_engine_service.create_training_job(requested_by=str(update.effective_user.id))
+    await update.message.reply_text(
+        "Training job hazırlanır (Telegram saxlancdan səslər yoxlanılır)..."
+    )
+    payload = await asyncio.to_thread(
+        ml_engine_service.create_training_job,
+        requested_by=str(update.effective_user.id),
+    )
     if payload:
         session["last_training_dataset_version"] = payload.get("dataset_version")
         session["last_training_dir"] = payload.get("training_dir")
@@ -192,6 +198,35 @@ async def process_youtube_url(update: Update, session: dict, url: str):
     await update.message.reply_text(
         "Növbəti linki göndərin və ya qayıdın:", reply_markup=build_admin_menu(role)
     )
+
+
+async def process_youtube_batch(update: Update, session: dict, urls: list[str]):
+    """Ingest multiple URLs or a YouTube playlist/channel into Telegram storage."""
+    role = session.get("admin_role", "admin")
+    await update.message.reply_text(
+        f"YouTube toplu ingest başladı ({len(urls)} mənbə) — yükləmə, bölmə və Telegram saxlanca atma bir neçə dəqiqə çəkə bilər..."
+    )
+    payload = await asyncio.to_thread(
+        ml_engine_service.ingest_youtube_batch,
+        urls,
+    )
+    if not payload:
+        await update.message.reply_text(
+            "Toplu YouTube ingest alınmadı. ML engine-i yoxlayın.",
+            reply_markup=build_admin_menu(role),
+        )
+        return
+
+    lines = [
+        f"Toplu YouTube ingest: {payload.get('status')}",
+        f"Tapılan video: {payload.get('sources_expanded', 0)}",
+        f"Yeni ingest: {payload.get('ingested', 0)} | Mövcud (keçildi): {payload.get('skipped_existing', 0)} | Xəta: {payload.get('failed', 0)}",
+        f"Saxlanan segment: {payload.get('segments_kept', 0)} | Transkripsiya: {payload.get('transcribed', 0)}",
+    ]
+    for item in (payload.get("results") or [])[:10]:
+        title = (item.get("title") or item.get("video_id") or item.get("url") or "-")[:40]
+        lines.append(f"• {title} → {item.get('status')} (kept={item.get('segments_kept', 0)}, tx={item.get('transcribed', 0)})")
+    await update.message.reply_text("\n".join(lines), reply_markup=build_admin_menu(role))
 
 
 async def show_synthesis_trainer_status(update: Update, session: dict):
@@ -402,10 +437,9 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         push_admin_state(session, STATE_YOUTUBE)
         await update.message.reply_text(
             "YouTube bölməsi açıldı.\n\n"
-            "İndi YouTube linkini yazın, məsələn:\n"
+            "Bir video linki, playlist/kanal linki, və ya bir neçə link (alt-alta) göndərin:\n"
             "https://www.youtube.com/watch?v=...\n\n"
-            "Link göndərildikdən sonra video yüklənəcək, segmentlərə "
-            " bölünəcək və Gemini transkripsiya ediləcək.\n\n"
+            "Video yüklənəcək, nitq QC-dən keçən segmentlərə bölünəcək, Telegram saxlanca atılacaq və Gemini transkripsiya ediləcək.\n\n"
             "Çıxış üçün `Admin Panelə Qayıt` düyməsinə basın."
         )
         return True
@@ -421,6 +455,7 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         session.pop("tx_skipped", None)  # fresh start on every entry
         session.pop("tx_gender_auto_done", None)
         session.pop("tx_gender_video", None)
+        session.pop("tx_editing", None)
         from modules import admin_review as admin_review_module
         await admin_review_module.show_next_tx_review(update, context, session)
         return True
@@ -432,6 +467,7 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         return True
 
     if text == BTN_BACK_PANEL:
+        session.pop("tx_editing", None)
         next_state = pop_admin_state(session)
         if next_state == STATE_PANEL:
             await show_admin_home(update, session)
@@ -459,9 +495,18 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
             return True
 
     if mode == STATE_YOUTUBE:
-        lowered = text.lower()
-        if "youtu.be/" in lowered or "youtube.com/" in lowered or lowered.startswith("http"):
-            await process_youtube_url(update, session, text)
+        urls = [
+            tok.strip()
+            for tok in text.replace(",", " ").split()
+            if "youtu.be/" in tok.lower() or "youtube.com/" in tok.lower() or tok.lower().startswith("http")
+        ]
+        if len(urls) > 1 or any(
+            k in u.lower() for u in urls for k in ("list=", "/playlist", "/@", "/channel/")
+        ):
+            await process_youtube_batch(update, session, urls)
+            return True
+        if len(urls) == 1:
+            await process_youtube_url(update, session, urls[0])
             return True
         await update.message.reply_text(
             "Bu YouTube linki deyil. ✅ Nümunə:\n"

@@ -22,6 +22,8 @@ REVIEW_BACK = admin_panel_module.BTN_BACK_PANEL
 # --- YouTube transcript review (human verify gate, sovereignty §8) ---
 TX_APPROVE = "✓ Mətn Düzgündür"
 TX_REJECT = "✗ Mətn Yanlışdır"
+TX_EDIT = "✎ Mətni Düzəlt"
+TX_CANCEL_EDIT = "Düzəlişi Ləğv Et"
 TX_NEXT = "Növbəti Transkript"
 TX_CHANGE_SEX = "Səsi dəyiş"
 TX_BACK = admin_panel_module.BTN_BACK_PANEL
@@ -175,8 +177,8 @@ def build_tx_menu():
     return ReplyKeyboardMarkup(
         [
             [TX_APPROVE, TX_REJECT],
-            [TX_NEXT, TX_CHANGE_SEX],
-            [TX_BACK],
+            [TX_EDIT, TX_NEXT],
+            [TX_CHANGE_SEX, TX_BACK],
         ],
         resize_keyboard=True,
     )
@@ -359,10 +361,56 @@ async def handle_tx_review_action(update: Update, context: ContextTypes.DEFAULT_
     current = session.get("tx_current")
 
     if text == TX_NEXT:
+        session.pop("tx_editing", None)
         if current and current.get("path"):
             skipped = session.setdefault("tx_skipped", set())
             skipped.add(current["path"])
         await show_next_tx_review(update, context, session)
+        return True
+
+    if text == TX_CANCEL_EDIT:
+        session.pop("tx_editing", None)
+        await show_next_tx_review(update, context, session)
+        return True
+
+    if text == TX_EDIT:
+        if not current or not current.get("path"):
+            await update.message.reply_text(
+                "Aktiv segment yoxdur. `Növbəti Transkript` düyməsinə basın.",
+                reply_markup=build_tx_menu(),
+            )
+            return True
+        session["tx_editing"] = True
+        await update.message.reply_text(
+            "Düzgün Azərbaycan dili mətnini yazın və göndərin.\n"
+            "Düzəliş avtomatik `verified_human` kimi yadda saxlanılacaq.",
+            reply_markup=ReplyKeyboardMarkup([[TX_CANCEL_EDIT], [TX_BACK]], resize_keyboard=True),
+        )
+        return True
+
+    if session.get("tx_editing") and text not in (TX_APPROVE, TX_REJECT, TX_CHANGE_SEX, TX_G_MALE, TX_G_FEMALE, TX_G_UNKNOWN):
+        if not current or not current.get("path"):
+            session.pop("tx_editing", None)
+            await show_next_tx_review(update, context, session)
+            return True
+        result = ml_engine_service.edit_transcript(
+            current.get("video_id"), current.get("path"), text
+        )
+        session.pop("tx_editing", None)
+        if result and result.get("status") == "ok":
+            session.pop("tx_current", None)
+            skipped = session.get("tx_skipped")
+            if skipped:
+                skipped.discard(current.get("path"))
+            await update.message.reply_text(
+                "Düzəldilmiş mətn yadda saxlanıldı ✓ (`verified_human`).",
+                reply_markup=build_tx_menu(),
+                parse_mode="Markdown",
+            )
+            await show_next_tx_review(update, context, session)
+        else:
+            err = (result or {}).get("error") or "ML engine ilə əlaqə qurulmadı"
+            await update.message.reply_text(f"Xəta: {err}", reply_markup=build_tx_menu())
         return True
 
     # answer to the gender question (video-level label)

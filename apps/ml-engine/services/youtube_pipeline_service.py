@@ -14,59 +14,12 @@ import json
 import logging
 import os
 import sys
-import time
+import zlib
 from pathlib import Path
 
-import requests
-
-from services import gemini_service
+from services import gemini_service, tg_storage_service
 
 logger = logging.getLogger(__name__)
-
-# TEMPORARY audio storage: private Telegram channel (AGENTS §6/§7 — metadata in
-# Postgres, audio on filesystem/Telegram until the server arrives).
-TG_API = "https://api.telegram.org"
-
-
-def _tg_credentials() -> tuple[str, str]:
-    token = os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_TOKEN") or ""
-    chat_id = os.getenv("TELEGRAM_STORAGE_CHAT_ID") or ""
-    return token, chat_id
-
-
-def _upload_to_storage(seg_path: Path, caption: str) -> str | None:
-    """Upload one segment to the storage channel. Returns file_id or None."""
-    token, chat_id = _tg_credentials()
-    if not token or not chat_id:
-        return None
-    with seg_path.open("rb") as handle:
-        response = requests.post(
-            f"{TG_API}/bot{token}/sendDocument",
-            data={"chat_id": chat_id, "caption": caption[:1024]},
-            files={"document": (seg_path.name, handle, "audio/wav")},
-            timeout=120,
-        )
-    if response.status_code == 429:
-        retry_after = response.headers.get("retry-after", "3")
-        time.sleep(float(retry_after) if retry_after.isdigit() else 3)
-        with seg_path.open("rb") as handle:
-            response = requests.post(
-                f"{TG_API}/bot{token}/sendDocument",
-                data={"chat_id": chat_id, "caption": caption[:1024]},
-                files={"document": (seg_path.name, handle, "audio/wav")},
-                timeout=120,
-            )
-    response.raise_for_status()
-    payload = response.json()
-    media = (
-        payload["result"].get("document")
-        or payload["result"].get("video")
-        or payload["result"].get("audio")
-        or payload["result"].get("voice")
-    )
-    if not media:
-        raise RuntimeError(f"upload returned no media: {str(payload)[:200]}")
-    return media["file_id"]
 
 
 def _load_ingest_tool():
@@ -83,7 +36,13 @@ def _provenance_path(video_id: str) -> Path:
     return tool.METADATA_DIR / f"provenance_{video_id}.json"
 
 
-def ingest_url(url: str, max_segments: int = 50, speaker_id: str = "youtube") -> dict:
+def ingest_url(
+    url: str,
+    max_segments: int = 150,
+    speaker_id: str = "youtube",
+    purpose: str = "stt_only",
+    prune_local: bool = False,
+) -> dict:
     """Download + split a YouTube URL and push every kept segment to the
     Telegram storage channel IMMEDIATELY (per segment, during the split loop).
 
@@ -95,8 +54,7 @@ def ingest_url(url: str, max_segments: int = 50, speaker_id: str = "youtube") ->
     tool = _load_ingest_tool()
 
     uploaded = failed_uploads = skipped = 0
-    token, chat_id = _tg_credentials()
-    storage_enabled = bool(token and chat_id)
+    storage_enabled = tg_storage_service.is_configured()
 
     def on_segment(seg_path, entry):
         nonlocal uploaded, failed_uploads, skipped
@@ -109,7 +67,7 @@ def ingest_url(url: str, max_segments: int = 50, speaker_id: str = "youtube") ->
             entry["storage_status"] = "storage_disabled"
             return
         caption = f"{entry.get('path', '').split('/')[-1]} | {speaker_id} | {seg_path.stem}"
-        file_id = _upload_to_storage(Path(seg_path), caption)
+        file_id = tg_storage_service.upload_file(Path(seg_path), caption=caption)
         if file_id:
             entry["storage_file_id"] = file_id
             entry["storage_status"] = "uploaded"
@@ -120,8 +78,35 @@ def ingest_url(url: str, max_segments: int = 50, speaker_id: str = "youtube") ->
             entry["storage_status"] = "upload_failed"
             failed_uploads += 1
 
-    result = tool.ingest(url, speaker_id, None, max_segments, on_segment=on_segment)
-    provenance = json.loads(Path(result["provenance"]).read_text(encoding="utf-8"))
+    result = tool.ingest(url, speaker_id, None, max_segments, on_segment=on_segment, purpose=purpose)
+    prov_path = Path(result["provenance"])
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+
+    raw_path = Path(result["raw"]) if result.get("raw") else None
+    if (
+        storage_enabled
+        and raw_path
+        and raw_path.exists()
+        and not provenance.get("raw_storage_file_id")
+        and raw_path.stat().st_size <= tg_storage_service.MAX_BOT_UPLOAD_BYTES
+    ):
+        try:
+            raw_fid = tg_storage_service.upload_file(
+                raw_path,
+                caption=f"raw_yt_{result['video_id']}_{raw_path.name}",
+                mime_type="application/octet-stream",
+            )
+            if raw_fid:
+                provenance["raw_storage_file_id"] = raw_fid
+                provenance["raw_uploaded_at"] = _now_iso()
+                _write_prov(prov_path, provenance)
+        except Exception as exc:
+            logger.warning("Raw upload skipped [%s]: %s", result["video_id"], exc)
+
+    pruned = 0
+    if prune_local and storage_enabled:
+        pruned = prune_uploaded_local_files(result["video_id"])
+
     kept = [seg for seg in provenance["segments"] if seg.get("passed_gate")]
     return {
         "status": "ok",
@@ -137,13 +122,120 @@ def ingest_url(url: str, max_segments: int = 50, speaker_id: str = "youtube") ->
         "uploaded": uploaded,
         "upload_failed": failed_uploads,
         "already_stored": skipped,
+        "pruned_local": pruned,
         "note": None
         if storage_enabled
         else "storage disabled — set BOT_TOKEN + TELEGRAM_STORAGE_CHAT_ID in .env",
     }
 
 
-def _update_records_csv(text_by_path: dict[str, str]) -> int:
+def _extract_video_id_hint(url: str) -> str | None:
+    import re
+
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else None
+
+
+def ingest_batch(
+    sources: list[str],
+    max_segments: int = 150,
+    max_videos: int = 10,
+    speaker_id: str = "youtube",
+    purpose: str = "stt_only",
+    transcribe: bool = False,
+    prune_local: bool = True,
+    skip_existing: bool = True,
+) -> dict:
+    """Expand video/playlist/channel URLs and ingest each cleanly into Telegram storage."""
+    tool = _load_ingest_tool()
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for src in sources:
+        clean = (src or "").strip()
+        if not clean:
+            continue
+        if not clean.startswith(("http://", "https://")):
+            clean = f"https://www.youtube.com/watch?v={clean}"
+        try:
+            urls = tool.expand_source_urls(clean, max_videos=max_videos)
+        except Exception as exc:
+            logger.warning("Failed to expand source %s: %s", clean, exc)
+            urls = [clean]
+        for url in urls:
+            if url not in seen:
+                seen.add(url)
+                expanded.append(url)
+
+    results = []
+    ok_count = skipped_count = failed_count = total_kept = total_transcribed = 0
+
+    for url in expanded:
+        vid_hint = _extract_video_id_hint(url)
+        if skip_existing and vid_hint and _provenance_path(vid_hint).exists():
+            try:
+                existing = json.loads(_provenance_path(vid_hint).read_text(encoding="utf-8"))
+                if existing.get("segments_kept", 0) > 0:
+                    skipped_count += 1
+                    results.append(
+                        {
+                            "url": url,
+                            "video_id": vid_hint,
+                            "title": existing.get("title"),
+                            "status": "skipped_existing",
+                            "segments_kept": existing.get("segments_kept", 0),
+                        }
+                    )
+                    continue
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        try:
+            res = ingest_url(
+                url,
+                max_segments=max_segments,
+                speaker_id=speaker_id,
+                purpose=purpose,
+                prune_local=False,
+            )
+            vid = res["video_id"]
+            tx_summary = None
+            if transcribe and res.get("segments_kept", 0) > 0 and gemini_service.is_configured():
+                tx_summary = transcribe_video(vid)
+                total_transcribed += int((tx_summary or {}).get("transcribed") or 0)
+            if prune_local and res.get("storage_enabled"):
+                res["pruned_local"] = prune_uploaded_local_files(vid)
+            ok_count += 1
+            total_kept += int(res.get("segments_kept") or 0)
+            results.append(
+                {
+                    "url": url,
+                    "video_id": vid,
+                    "title": res.get("title"),
+                    "status": "ok",
+                    "segments_kept": res.get("segments_kept", 0),
+                    "segments_total": res.get("segments_total", 0),
+                    "uploaded": res.get("uploaded", 0),
+                    "transcribed": (tx_summary or {}).get("transcribed", 0),
+                }
+            )
+        except Exception as exc:
+            failed_count += 1
+            logger.warning("Batch ingest failed for %s: %s", url, exc)
+            results.append({"url": url, "status": "failed", "error": str(exc)[:300]})
+
+    return {
+        "status": "ok" if (ok_count or skipped_count) else "failed",
+        "sources_expanded": len(expanded),
+        "ingested": ok_count,
+        "skipped_existing": skipped_count,
+        "failed": failed_count,
+        "segments_kept": total_kept,
+        "transcribed": total_transcribed,
+        "results": results,
+    }
+
+
+def _update_records_csv(text_by_path: dict[str, str], *, overwrite: bool = False) -> int:
     """Fill the text column of records.csv rows whose processed_path we transcribed."""
     if not text_by_path:
         return 0
@@ -154,7 +246,7 @@ def _update_records_csv(text_by_path: dict[str, str]) -> int:
     rows = list(csv.reader(records_file.open("r", encoding="utf-8"), delimiter="|"))
     changed = 0
     for row in rows[1:]:
-        if len(row) >= 6 and row[5] in text_by_path and not row[3].strip():
+        if len(row) >= 6 and row[5] in text_by_path and (overwrite or not row[3].strip()):
             row[3] = text_by_path[row[5]]
             changed += 1
     if changed:
@@ -201,7 +293,17 @@ def transcribe_video(video_id: str, limit: int | None = None, force: bool = Fals
     transcribed = failed = 0
     text_by_path: dict[str, str] = {}
     for index, seg in enumerate(targets, 1):
-        result = gemini_service.transcribe_file(seg["path"])
+        seg_path = Path(seg.get("path") or "")
+        if seg_path.exists():
+            result = gemini_service.transcribe_file(seg_path)
+        elif seg.get("storage_file_id") and tg_storage_service.is_configured():
+            try:
+                audio_bytes = tg_storage_service.download_bytes(seg["storage_file_id"])
+                result = gemini_service.transcribe_bytes(audio_bytes or b"", "audio/wav")
+            except Exception as exc:
+                result = {"ok": False, "error": f"telegram download failed: {exc}"}
+        else:
+            result = {"ok": False, "error": f"file not found: {seg_path}"}
         if result.get("ok"):
             seg["transcript"] = result["text"]
             seg["transcript_status"] = "unverified_gemini"  # human verify gate
@@ -226,6 +328,9 @@ def transcribe_video(video_id: str, limit: int | None = None, force: bool = Fals
 
     # auto-label speaker gender for this video (best-effort, quota-paced)
     _try_auto_gender(video_id)
+
+    if os.getenv("TELEGRAM_PRUNE_LOCAL", "0").strip() == "1":
+        prune_uploaded_local_files(video_id)
 
     return {
         "status": "ok" if transcribed else ("failed" if failed else "ok"),
@@ -378,6 +483,8 @@ def set_video_gender(video_id: str, gender: str) -> dict:
     provenance["speaker_gender_at"] = _now_iso()
     provenance.pop("speaker_gender_tried", None)
     _write_prov(prov_path, provenance)
+    seg_paths = {s.get("path") for s in provenance.get("segments", []) if s.get("path")}
+    _load_ingest_tool().update_records_gender(seg_paths, gender)
     logger.info("Video gender (human) [%s]: %s", video_id, gender)
     return {"status": "ok", "video_id": video_id, "speaker_gender": gender, "source": "human"}
 
@@ -423,7 +530,17 @@ def auto_label_gender(video_id: str | None = None) -> dict:
         votes = []
         last_error = None
         for sample in samples:
-            result = gemini_service.classify_gender_file(sample["path"])
+            sample_path = Path(sample["path"])
+            if sample_path.exists():
+                result = gemini_service.classify_gender_file(sample_path)
+            elif sample.get("storage_file_id") and tg_storage_service.is_configured():
+                try:
+                    audio_bytes = tg_storage_service.download_bytes(sample["storage_file_id"])
+                    result = gemini_service.classify_gender_bytes(audio_bytes or b"", "audio/wav")
+                except Exception as exc:
+                    result = {"ok": False, "error": f"telegram download failed: {exc}"}
+            else:
+                result = {"ok": False, "error": f"file not found: {sample_path}"}
             if result.get("ok"):
                 votes.append(result.get("gender"))
             else:
@@ -456,6 +573,8 @@ def auto_label_gender(video_id: str | None = None) -> dict:
         provenance["speaker_gender_at"] = _now_iso()
         provenance.pop("speaker_gender_tried", None)
         _write_prov(prov_path, provenance)
+        seg_paths = {s.get("path") for s in provenance.get("segments", []) if s.get("path")}
+        tool.update_records_gender(seg_paths, decided)
         labeled += 1
         details.append({"video_id": vid, "gender": decided, "detail": "ok"})
         logger.info("Auto gender [%s]: %s (votes=%s)", vid, decided, votes)
@@ -505,6 +624,127 @@ def verify_transcript(video_id: str, path: str, action: str) -> dict:
         "path": path,
         "transcript_status": seg["transcript_status"],
     }
+
+
+def edit_transcript(video_id: str, path: str, new_text: str) -> dict:
+    """Save human-edited transcript text and mark the segment verified_human."""
+    cleaned = " ".join((new_text or "").strip().split())
+    if not cleaned:
+        return {"status": "failed", "error": "transcript text cannot be empty"}
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    seg = next((s for s in provenance.get("segments", []) if s.get("path") == path), None)
+    if seg is None:
+        return {"status": "failed", "error": f"segment not found in {prov_path.name}: {path}"}
+    seg["transcript"] = cleaned
+    seg["transcript_status"] = "verified_human"
+    seg["verified_at"] = _now_iso()
+    seg["transcript_edited_by_human"] = True
+    _write_prov(prov_path, provenance)
+    _update_records_csv({path: cleaned}, overwrite=True)
+    logger.info("Transcript edited+verified [%s]: %s", video_id, path)
+    return {
+        "status": "ok",
+        "action": "edit",
+        "video_id": video_id,
+        "path": path,
+        "transcript_status": seg["transcript_status"],
+    }
+
+
+def prune_uploaded_local_files(video_id: str) -> int:
+    """Remove local YouTube segment WAVs and raw files already backed up in Telegram."""
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return 0
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    removed = 0
+    for seg in provenance.get("segments", []):
+        seg_path = Path(seg.get("path") or "")
+        if seg_path.exists() and (seg.get("storage_file_id") or not seg.get("passed_gate", True)):
+            try:
+                seg_path.unlink()
+                removed += 1
+            except OSError:
+                pass
+    raw_path = Path(provenance.get("raw_path") or "")
+    if raw_path.exists() and provenance.get("raw_storage_file_id"):
+        try:
+            raw_path.unlink()
+            removed += 1
+        except OSError:
+            pass
+    for parent in {raw_path.parent, *(Path(s.get("path") or "").parent for s in provenance.get("segments", []))}:
+        if parent.exists() and parent.is_dir() and not any(parent.iterdir()):
+            try:
+                parent.rmdir()
+            except OSError:
+                pass
+    return removed
+
+
+def _stable_yt_submission_id(video_id: str, path: str, used_ids: set[int]) -> int:
+    """Return a unique negative integer ID so integer-expecting pipeline stages never collide."""
+    candidate = -((zlib.crc32(f"{video_id}:{path}".encode("utf-8")) & 0x7FFFFFFF) or 1)
+    while candidate in used_ids:
+        candidate -= 1
+    used_ids.add(candidate)
+    return candidate
+
+
+def get_verified_training_samples() -> list[dict]:
+    """Return all human-verified YouTube segments formatted for training manifests."""
+    tool = _load_ingest_tool()
+    samples: list[dict] = []
+    used_ids: set[int] = set()
+    for prov_path in sorted(tool.METADATA_DIR.glob("provenance_*.json")):
+        try:
+            provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        video_id = provenance.get("video_id") or prov_path.stem.replace("provenance_", "")
+        gender = (provenance.get("speaker_gender") or "unknown").strip().lower()
+        if gender not in {"male", "female", "unknown"}:
+            gender = "unknown"
+        default_purpose = provenance.get("purpose") or "stt_only"
+        raw_path = provenance.get("raw_path")
+        audio_url = provenance.get("source_url") or provenance.get("source_label")
+        for seg in provenance.get("segments", []):
+            if not seg.get("passed_gate"):
+                continue
+            if seg.get("transcript_status") != "verified_human":
+                continue
+            text = (seg.get("transcript") or "").strip()
+            path = seg.get("path")
+            if not text or not path:
+                continue
+            sub_id = _stable_yt_submission_id(video_id, path, used_ids)
+            storage_file_id = seg.get("storage_file_id")
+            samples.append(
+                {
+                    "submission_id": sub_id,
+                    "sample_id": f"yt:{video_id}:{Path(path).stem}",
+                    "speaker_id": f"yt_{video_id}",
+                    "telegram_user_id": None,
+                    "gender": gender,
+                    "username": None,
+                    "first_name": provenance.get("channel") or video_id,
+                    "prompt_text": text,
+                    "raw_path": raw_path,
+                    "processed_path": path,
+                    "audio_url": audio_url,
+                    "storage_backend": "telegram" if storage_file_id else "local",
+                    "storage_root": str(tool.DATASET_ROOT),
+                    "storage_file_id": storage_file_id,
+                    "source_type": "youtube",
+                    "purpose": seg.get("purpose") or default_purpose,
+                    "video_id": video_id,
+                    "created_at": seg.get("verified_at") or seg.get("transcripted_at") or provenance.get("ingested_at"),
+                }
+            )
+    return samples
 
 
 def _now_iso() -> str:

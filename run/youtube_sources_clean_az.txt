@@ -1,0 +1,32 @@
+# Curated Clean Azerbaijani YouTube Speech Sources
+# Usage:
+#   apps/ml-engine/.venv312/bin/python apps/ml-engine/tools/youtube_ingest.py \
+#     --batch run/youtube_sources_clean_az.txt --sync-telegram --prune-local --max-segments 150
+#
+# Or paste any of these URLs (or a playlist/channel URL) into the Telegram bot "YouTube İngest" button.
+
+# --- Single-speaker clean audiobooks / narration (ideal for both STT & TTS-grade speech) ---
+# HAYAT KITAB — Sara Murtuzayeva (~10 min clean summary, female)
+https://www.youtube.com/watch?v=QLx_QzzakVY
+
+# Səsli Kitab Dünyası — Anar "Gürcü familiyası" (~58 min)
+https://www.youtube.com/watch?v=Sho8gdGKc4M
+
+# Səsli Kitab Dünyası — Əli Kərim "Pillələr" #7 (~53 min)
+https://www.youtube.com/watch?v=GjOQV3W3DNA
+
+# --- Broadcast news & clear studio Azerbaijani (diverse speakers, great for STT) ---
+# İTV Xəbər 08.12.2026 18:00 (~8 min)
+https://www.youtube.com/watch?v=WDFi381o9Cw
+
+# İTV — Azərbaycan PISA-ya qayıdır (~3.3 min)
+https://www.youtube.com/watch?v=RIG6hWtSiEk
+
+# İTV — Taksi sürücüləri vergi (~2.4 min)
+https://www.youtube.com/watch?v=CYyk_MlWB3o
+
+# --- Channel feeds (for large-scale batching with --max-videos N) ---
+# https://www.youtube.com/@hayatkitab/videos
+# https://www.youtube.com/@seslikitab2023/videos
+# https://www.youtube.com/@ictimaitvofficial/videos
+# https://www.youtube.com/@aztvresmi/videos

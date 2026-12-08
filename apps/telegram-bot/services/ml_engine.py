@@ -48,7 +48,7 @@ def create_training_job(model_name="az_speech_base", requested_by="telegram_admi
                 "model_name": model_name,
                 "requested_by": requested_by,
             },
-            timeout=30,
+            timeout=900,
         )
         response.raise_for_status()
         payload = response.json()
@@ -306,13 +306,13 @@ def build_processing_feedback(payload):
 
 # --- YouTube + Gemini client (owner-approved exception: sovereignty §8) ---
 
-def ingest_youtube(url, max_segments=50):
+def ingest_youtube(url, max_segments=150, prune_local=False):
     """Download + split a YouTube URL. Long call (video download)."""
     try:
         response = requests.post(
             f"{ML_ENGINE_URL}/youtube/ingest",
-            json={"url": url, "max_segments": max_segments},
-            timeout=600,
+            json={"url": url, "max_segments": max_segments, "prune_local": prune_local},
+            timeout=900,
         )
         response.raise_for_status()
         payload = response.json()
@@ -320,6 +320,29 @@ def ingest_youtube(url, max_segments=50):
         return payload
     except Exception as exc:
         logger.warning("Could not ingest YouTube URL: %s", exc)
+        return None
+
+
+def ingest_youtube_batch(urls, max_segments=150, max_videos=10, transcribe=True, prune_local=True):
+    """Expand playlists/channels/multiple URLs and ingest into Telegram storage."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/ingest-batch",
+            json={
+                "urls": urls,
+                "max_segments": max_segments,
+                "max_videos": max_videos,
+                "transcribe": transcribe,
+                "prune_local": prune_local,
+            },
+            timeout=3600,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("YouTube batch ingest: %s", {k: payload.get(k) for k in ("status", "ingested", "segments_kept")})
+        return payload
+    except Exception as exc:
+        logger.warning("Could not batch ingest YouTube URLs: %s", exc)
         return None
 
 
@@ -388,6 +411,23 @@ def verify_transcript(video_id, path, action):
         return payload
     except Exception as exc:
         logger.warning("Could not verify transcript %s: %s", path, exc)
+        return None
+
+
+def edit_transcript(video_id, path, text):
+    """Human edit + verify one transcript."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/transcripts/edit",
+            json={"video_id": video_id, "path": path, "text": text},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("Transcript edited for %s: status=%s", path, payload.get("status"))
+        return payload
+    except Exception as exc:
+        logger.warning("Could not edit transcript %s: %s", path, exc)
         return None
 
 

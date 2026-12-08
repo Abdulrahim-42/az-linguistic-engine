@@ -19,14 +19,18 @@ from services import config  # noqa: F401  (loads root .env into os.environ)
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_FALLBACK_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-3.1-flash-lite")
 # Free tier is roughly 10-15 RPM; pace below that to avoid constant 429s.
-MIN_INTERVAL_SECONDS = float(os.getenv("GEMINI_MIN_INTERVAL", "6"))
-MAX_RETRIES = 4
-REQUEST_TIMEOUT = 120
+MIN_INTERVAL_SECONDS = float(os.getenv("GEMINI_MIN_INTERVAL", "5"))
+MAX_RETRIES = 2
+REQUEST_TIMEOUT = 45
+UNHEALTHY_COOLDOWN_SECONDS = 180.0
 
 TRANSCRIBE_PROMPT = (
-    "Verbatim transcription of the speech in the language spoken. "
+    "Verbatim transcription of the Azerbaijani speech in this audio "
+    "(use standard Azerbaijani orthography: ə, ğ, ı, ö, ü, ç, ş). "
+    "If there is no intelligible speech, return an empty response. "
     "Output only the transcription text, no commentary."
 )
 
@@ -36,6 +40,7 @@ GENDER_PROMPT = (
 )
 
 _last_call_at = 0.0
+_unhealthy_until: dict[str, float] = {}
 
 
 def is_configured() -> bool:
@@ -44,6 +49,19 @@ def is_configured() -> bool:
 
 def model_name() -> str:
     return os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+
+
+def model_chain() -> list[str]:
+    """Ordered unique candidate models: configured primary first, then healthy fallbacks."""
+    raw = os.getenv("GEMINI_FALLBACK_MODELS", "").strip()
+    fallbacks = [m.strip() for m in raw.split(",") if m.strip()] if raw else list(DEFAULT_FALLBACK_MODELS)
+    ordered: list[str] = []
+    for m in [model_name(), *fallbacks]:
+        if m and m not in ordered:
+            ordered.append(m)
+    now = time.time()
+    healthy = [m for m in ordered if _unhealthy_until.get(m, 0.0) <= now]
+    return healthy or ordered
 
 
 def _guess_mime(path: Path) -> str:
@@ -110,47 +128,58 @@ def transcribe_bytes(data: bytes, mime_type: str = "audio/wav") -> dict:
 
 
 def _post_with_retries(body: dict) -> dict:
-    """POST a generateContent body. Returns {ok, text|error} — never raises."""
+    """POST a generateContent body across model_chain(). Never raises."""
     if not is_configured():
         return {"ok": False, "error": "GEMINI_API_KEY not configured (.env)"}
-    url = f"{API_BASE}/{model_name()}:generateContent"
     headers = {"x-goog-api-key": os.getenv("GEMINI_API_KEY", "").strip()}
 
-    delay = 5.0
     last_error = "unknown"
-    for attempt in range(MAX_RETRIES + 1):
-        _pace()
-        try:
-            response = requests.post(
-                url, json=body, headers=headers, timeout=REQUEST_TIMEOUT
-            )
-            if response.status_code == 429:
-                retry_after = response.headers.get("retry-after")
-                last_error = "429 rate limited"
-                sleep_for = float(retry_after) if retry_after and retry_after.isdigit() else delay
-                logger.warning(
-                    "Gemini 429 (attempt %s), sleeping %.0fs — %s",
-                    attempt + 1, sleep_for, response.text[:200],
+    for candidate_model in model_chain():
+        url = f"{API_BASE}/{candidate_model}:generateContent"
+        delay = 3.0
+        for attempt in range(MAX_RETRIES + 1):
+            _pace()
+            try:
+                response = requests.post(
+                    url, json=body, headers=headers, timeout=REQUEST_TIMEOUT
                 )
-                time.sleep(sleep_for)
-                delay = min(delay * 2, 60)
-                continue
-            if response.status_code == 404:
-                return {
-                    "ok": False,
-                    "error": f"model '{model_name()}' not found — set GEMINI_MODEL in .env",
-                }
-            if response.status_code in (401, 403):
-                return {"ok": False, "error": f"Gemini auth failed ({response.status_code}) — check GEMINI_API_KEY"}
-            response.raise_for_status()
-            return {"ok": True, "text": _parse_text(response.json())}
-        except requests.RequestException as exc:
-            last_error = str(exc)[:300]
-            logger.warning("Gemini call failed (attempt %s): %s", attempt + 1, last_error)
-            time.sleep(delay)
-            delay = min(delay * 2, 60)
-        except (KeyError, IndexError, ValueError, RuntimeError) as exc:
-            return {"ok": False, "error": str(exc)[:300]}
+                if response.status_code == 429:
+                    retry_after = response.headers.get("retry-after")
+                    last_error = f"{candidate_model}: 429 rate limited"
+                    sleep_for = float(retry_after) if retry_after and retry_after.isdigit() else delay
+                    if sleep_for > 15 or attempt == MAX_RETRIES:
+                        _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS
+                        break
+                    logger.warning(
+                        "Gemini 429 [%s] (attempt %s), sleeping %.0fs",
+                        candidate_model, attempt + 1, sleep_for,
+                    )
+                    time.sleep(sleep_for)
+                    delay = min(delay * 2, 15)
+                    continue
+                if response.status_code in (500, 502, 503, 504):
+                    last_error = f"{candidate_model}: {response.status_code} service unavailable"
+                    logger.warning("Gemini %s [%s] — cooling down and falling back", response.status_code, candidate_model)
+                    _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS
+                    break
+                if response.status_code == 404:
+                    last_error = f"model '{candidate_model}' not found"
+                    _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS * 10
+                    break
+                if response.status_code in (401, 403):
+                    return {"ok": False, "error": f"Gemini auth failed ({response.status_code}) — check GEMINI_API_KEY"}
+                response.raise_for_status()
+                return {"ok": True, "text": _parse_text(response.json()), "model": candidate_model}
+            except requests.RequestException as exc:
+                last_error = f"{candidate_model}: {str(exc)[:200]}"
+                logger.warning("Gemini call failed [%s] (attempt %s): %s", candidate_model, attempt + 1, last_error)
+                if attempt == MAX_RETRIES:
+                    _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS
+                    break
+                time.sleep(delay)
+                delay = min(delay * 2, 15)
+            except (KeyError, IndexError, ValueError, RuntimeError) as exc:
+                return {"ok": False, "error": str(exc)[:300]}
 
     return {"ok": False, "error": f"retries exhausted: {last_error}"}
 

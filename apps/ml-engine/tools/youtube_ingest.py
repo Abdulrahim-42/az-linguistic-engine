@@ -40,6 +40,9 @@ MIN_DURATION = 1.5
 MAX_DURATION = 20.0
 MIN_RMS = 0.003
 MAX_PEAK = 0.999
+MIN_VOICED_RATIO = 0.12
+MAX_SPECTRAL_FLATNESS = 0.70
+MIN_WEBRTC_SPEECH_RATIO = 0.14
 SPLIT_SILENCE_MS = 500
 SILENCE_THRESH_DB = -35
 
@@ -64,6 +67,46 @@ def next_record_id():
         if row and row[0].isdigit():
             ids.append(int(row[0]))
     return max(ids) + 1 if ids else 1
+
+
+def expand_source_urls(source: str, max_videos: int = 20, max_duration_seconds: int = 3600) -> list[str]:
+    """Expand a single video, playlist, or channel URL into concrete video URLs."""
+    import yt_dlp
+
+    opts = {
+        "extract_flat": "in_playlist",
+        "noplaylist": False,
+        "playlistend": max_videos * 3,
+        "quiet": True,
+        "no_warnings": True,
+        "ignoreerrors": True,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(source, download=False)
+    if not info:
+        return [source]
+    entries = info.get("entries")
+    if not entries:
+        return [source]
+
+    urls: list[str] = []
+    for entry in entries:
+        if not entry:
+            continue
+        if entry.get("live_status") == "is_live":
+            continue
+        dur = entry.get("duration")
+        if max_duration_seconds and dur and dur > max_duration_seconds:
+            continue
+        vid = entry.get("id")
+        url = entry.get("webpage_url") or entry.get("url")
+        if vid and (not url or not str(url).startswith("http")):
+            url = f"https://www.youtube.com/watch?v={vid}"
+        if url and str(url).startswith("http"):
+            urls.append(str(url))
+        if len(urls) >= max_videos:
+            break
+    return urls or [source]
 
 
 def download_youtube(url: str, workdir: Path) -> tuple[Path, dict]:
@@ -133,17 +176,78 @@ def split_segments(audio):
     return segments
 
 
+def _speech_qc_metrics(samples_norm, sample_rate: int, rms: float) -> dict:
+    """Compute voiced ratio, spectral flatness, and WebRTC VAD speech ratio."""
+    try:
+        import numpy as np
+        import webrtcvad
+    except ImportError:
+        return {}
+
+    arr = np.asarray(samples_norm, dtype=np.float32)
+    if arr.size == 0 or sample_rate <= 0:
+        return {}
+
+    frame_size = max(1, int(sample_rate * 0.02))
+    frame_count = arr.size // frame_size
+    voiced_ratio = 0.0
+    voiced_samples = arr
+    if frame_count > 0:
+        frames = arr[: frame_count * frame_size].reshape(frame_count, frame_size)
+        frame_rms = np.sqrt(np.mean(np.square(frames), axis=1))
+        thresh = max(MIN_RMS * 1.5, rms * 0.35)
+        mask = frame_rms > thresh
+        voiced_ratio = float(np.mean(mask))
+        selected = frames[mask].reshape(-1)
+        if selected.size > 0:
+            voiced_samples = selected
+
+    window = np.hanning(voiced_samples.size)
+    spectrum = np.abs(np.fft.rfft(voiced_samples * window)) + 1e-12
+    arith_mean = float(np.mean(spectrum))
+    spectral_flatness = (
+        float(np.exp(np.mean(np.log(spectrum)))) / arith_mean if arith_mean > 0 else 1.0
+    )
+
+    vad_rate = 16000
+    duration = arr.size / float(sample_rate)
+    target_len = max(1, int(round(duration * vad_rate)))
+    resampled = np.interp(
+        np.linspace(0.0, 1.0, num=target_len, endpoint=False),
+        np.linspace(0.0, 1.0, num=arr.size, endpoint=False),
+        arr,
+    )
+    pcm16 = (np.clip(resampled, -1.0, 1.0) * 32767).astype(np.int16)
+    vad_frame = int(vad_rate * 0.03)
+    vad_frames = pcm16.size // vad_frame
+    webrtc_speech_ratio = 0.0
+    if vad_frames > 0:
+        vad = webrtcvad.Vad(3)
+        speech_count = sum(
+            1
+            for i in range(vad_frames)
+            if vad.is_speech(pcm16[i * vad_frame : (i + 1) * vad_frame].tobytes(), vad_rate)
+        )
+        webrtc_speech_ratio = speech_count / vad_frames
+
+    return {
+        "voiced_ratio": round(voiced_ratio, 4),
+        "spectral_flatness": round(spectral_flatness, 4),
+        "webrtc_speech_ratio": round(webrtc_speech_ratio, 4),
+    }
+
+
 def quick_quality_ok(segment) -> tuple[bool, dict]:
-    """Cheap gate matching processing_service constants. Full gate = DB job later."""
+    """Speech & signal QC gate matching processing_service thresholds."""
     samples = segment.get_array_of_samples()
     if not samples:
         return False, {"reason": "empty"}
     # Normalize by actual sample width: YouTube webm/opus decodes as 32-bit,
     # assuming 16-bit (32768) marks everything as "clipped".
     max_amp = float(1 << (8 * segment.sample_width - 1))
-    peak = max(abs(s) for s in samples) / max_amp
-    mean_sq = sum((s / max_amp) ** 2 for s in samples) / len(samples)
-    rms = mean_sq ** 0.5
+    norm = [s / max_amp for s in samples]
+    peak = max(abs(x) for x in norm)
+    rms = (sum(x * x for x in norm) / len(norm)) ** 0.5
     metrics = {"rms": round(rms, 6), "peak": round(peak, 6)}
     if rms < MIN_RMS:
         metrics["reason"] = "too quiet"
@@ -151,6 +255,19 @@ def quick_quality_ok(segment) -> tuple[bool, dict]:
     if peak >= MAX_PEAK:
         metrics["reason"] = "clipped"
         return False, metrics
+
+    qc = _speech_qc_metrics(norm, segment.frame_rate, rms)
+    metrics.update(qc)
+    if qc:
+        if qc["webrtc_speech_ratio"] < MIN_WEBRTC_SPEECH_RATIO:
+            metrics["reason"] = "no human speech detected (music/noise)"
+            return False, metrics
+        if qc["voiced_ratio"] < MIN_VOICED_RATIO:
+            metrics["reason"] = "too little voiced speech"
+            return False, metrics
+        if qc["spectral_flatness"] > MAX_SPECTRAL_FLATNESS:
+            metrics["reason"] = "noise-like spectrum"
+            return False, metrics
     return True, metrics
 
 
@@ -197,7 +314,30 @@ def _clear_records_text(paths: set):
             csv.writer(f, delimiter="|").writerows(rows)
 
 
-def ingest(source: str, speaker_id: str, local_file: str | None, max_segments: int, on_segment=None) -> dict:
+def update_records_gender(paths: set[str], gender: str) -> int:
+    """Keep records.csv gender column synced with provenance speaker_gender."""
+    if not RECORDS_FILE.exists() or not paths:
+        return 0
+    rows = list(csv.reader(RECORDS_FILE.open("r", encoding="utf-8"), delimiter="|"))
+    changed = 0
+    for row in rows[1:]:
+        if len(row) >= 6 and row[5] in paths and row[2] != gender:
+            row[2] = gender
+            changed += 1
+    if changed:
+        with RECORDS_FILE.open("w", encoding="utf-8", newline="") as f:
+            csv.writer(f, delimiter="|").writerows(rows)
+    return changed
+
+
+def ingest(
+    source: str,
+    speaker_id: str,
+    local_file: str | None,
+    max_segments: int = 150,
+    on_segment=None,
+    purpose: str = "stt_only",
+) -> dict:
     """Download + split. on_segment(seg_path, entry), if given, runs for every
     KEPT segment right after it is written — used to push audio to the Telegram
     storage channel immediately (data survives even if the pipeline dies later)."""
@@ -232,7 +372,8 @@ def ingest(source: str, speaker_id: str, local_file: str | None, max_segments: i
     shutil.rmtree(workdir, ignore_errors=True)
 
     audio = load_and_clean(raw_path)
-    segments = split_segments(audio)[:max_segments]
+    all_segments = split_segments(audio)
+    segments = all_segments[:max_segments] if max_segments and max_segments > 0 else all_segments
 
     rows = []
     segment_log = []
@@ -253,10 +394,10 @@ def ingest(source: str, speaker_id: str, local_file: str | None, max_segments: i
     for idx, seg in enumerate(segments, 1):
         ok, metrics = quick_quality_ok(seg)
         seg_path = proc_dir / f"yt_{meta['video_id']}_{idx:04d}.wav"
-        seg.export(str(seg_path), format="wav")
         entry = {"path": str(seg_path), "duration_s": round(len(seg) / 1000.0, 2), "passed_gate": ok, **metrics}
         segment_log.append(entry)
         if ok:
+            seg.export(str(seg_path), format="wav")
             kept += 1
             entry["sha256"] = sha256_of(seg_path)
             old = old_by_path.get(str(seg_path))
@@ -308,6 +449,7 @@ def ingest(source: str, speaker_id: str, local_file: str | None, max_segments: i
                     "segments_total": len(segment_log),
                     "segments": segment_log,
                     "license_note": "public web source; provenance recorded per report §7. TTS voice usage requires consent per §10.",
+                    "purpose": prev.get("purpose") or purpose or "stt_only",
                     "pipeline_stage": "ingested_pending_db_validation",
                     # gender decision must survive re-ingest (else: re-label
                     # quota cost + readiness flicker). Source: prev provenance.
@@ -350,11 +492,16 @@ def ingest(source: str, speaker_id: str, local_file: str | None, max_segments: i
 
 def main():
     parser = argparse.ArgumentParser(description="Ingest Azerbaijani audio into the collection pipeline")
-    parser.add_argument("url", nargs="?", help="YouTube URL")
+    parser.add_argument("url", nargs="?", help="YouTube URL (video, playlist, or channel)")
     parser.add_argument("--local-file", help="process an existing audio file instead of downloading")
     parser.add_argument("--batch", help="text file with one URL (or video ID) per line; # = comment")
     parser.add_argument("--speaker-id", default="youtube", help="speaker folder id (default: youtube)")
-    parser.add_argument("--max-segments", type=int, default=50)
+    parser.add_argument("--max-segments", type=int, default=150, help="max segments per video (0 = unlimited)")
+    parser.add_argument("--max-videos", type=int, default=20, help="max videos per playlist/channel")
+    parser.add_argument("--purpose", default="stt_only", choices=["stt_only", "tts_and_stt"], help="corpus purpose tag")
+    parser.add_argument("--sync-telegram", action="store_true", help="upload segments to Telegram storage during ingest")
+    parser.add_argument("--prune-local", action="store_true", help="delete local audio after confirming Telegram storage")
+    parser.add_argument("--transcribe", action="store_true", help="also run Gemini candidate transcription")
     args = parser.parse_args()
 
     if args.batch:
@@ -364,9 +511,28 @@ def main():
         parser.error("provide a URL, --batch file or --local-file")
 
     source = args.url or args.local_file
-    result = ingest(source, args.speaker_id, args.local_file, args.max_segments)
+    if args.sync_telegram or (not args.local_file and any(k in source for k in ("list=", "/playlist", "/@", "/channel/"))):
+        ml_engine_dir = Path(__file__).resolve().parents[1]
+        if str(ml_engine_dir) not in sys.path:
+            sys.path.insert(0, str(ml_engine_dir))
+        from services import youtube_pipeline_service
+
+        if args.local_file:
+            result = ingest(source, args.speaker_id, args.local_file, args.max_segments, purpose=args.purpose)
+        else:
+            result = youtube_pipeline_service.ingest_batch(
+                [source],
+                max_segments=args.max_segments,
+                max_videos=args.max_videos,
+                transcribe=args.transcribe,
+                prune_local=args.prune_local,
+                purpose=args.purpose,
+                skip_existing=False,
+            )
+    else:
+        result = ingest(source, args.speaker_id, args.local_file, args.max_segments, purpose=args.purpose)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    print("\nNext: admin review in Telegram (or DB import when Postgres is up), then auto-transcribe (T1).")
+    print("\nNext: admin review in Telegram (or Transkript Yoxla), then verify.")
 
 
 def run_batch(args):
@@ -383,12 +549,36 @@ def run_batch(args):
             line = f"https://www.youtube.com/watch?v={line}"  # allow bare video IDs
         lines.append(line)
 
-    print(f"Batch: {len(lines)} source(s) from {batch_path.name}")
+    if args.sync_telegram or args.transcribe or args.prune_local:
+        ml_engine_dir = Path(__file__).resolve().parents[1]
+        if str(ml_engine_dir) not in sys.path:
+            sys.path.insert(0, str(ml_engine_dir))
+        from services import youtube_pipeline_service
+
+        report = youtube_pipeline_service.ingest_batch(
+            lines,
+            max_segments=args.max_segments,
+            max_videos=args.max_videos,
+            transcribe=args.transcribe,
+            prune_local=args.prune_local,
+            purpose=args.purpose,
+            skip_existing=True,
+        )
+        summary_path = batch_path.with_suffix(batch_path.suffix + ".summary.json")
+        summary_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(f"Report: {summary_path}")
+        return 0
+
+    expanded = []
+    for url in lines:
+        expanded.extend(expand_source_urls(url, max_videos=args.max_videos))
+    print(f"Batch: {len(expanded)} video(s) from {batch_path.name}")
     results = []
-    for idx, url in enumerate(lines, 1):
-        print(f"[{idx}/{len(lines)}] {url}")
+    for idx, url in enumerate(expanded, 1):
+        print(f"[{idx}/{len(expanded)}] {url}")
         try:
-            r = ingest(url, args.speaker_id, None, args.max_segments)
+            r = ingest(url, args.speaker_id, None, args.max_segments, purpose=args.purpose)
             r["url"] = url
             r["ok"] = True
         except Exception as exc:

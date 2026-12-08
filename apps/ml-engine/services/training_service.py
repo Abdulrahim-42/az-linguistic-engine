@@ -1,8 +1,10 @@
-import json
 import csv
+import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
+from services import tg_storage_service
 from services.processing_service import get_db_connection
 from services.config import (
     TRAINING_MIN_APPROVED_FEMALE,
@@ -246,17 +248,19 @@ def create_training_job(model_name="az_speech_base", dataset_version=None, reque
             "metadata_csv_path": prepared["metadata_csv_path"],
         }
 
+    total_samples = manifest["sample_count"]
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             config = {
                 "selection_status": "approved",
-                "notes": "Training jobs should only use approved submissions.",
+                "notes": "Training jobs include approved crowd submissions and human-verified YouTube segments.",
                 "readiness": readiness,
                 "manifest_path": manifest["manifest_path"],
                 "prepared_dir": prepared["prepared_dir"],
                 "metadata_csv_path": prepared["metadata_csv_path"],
                 "prepared_sample_count": prepared["prepared_sample_count"],
                 "skipped_sample_count": prepared["skipped_sample_count"],
+                "hydrated_from_telegram_count": prepared.get("hydrated_from_telegram_count", 0),
             }
 
             cur.execute(
@@ -364,6 +368,10 @@ def create_training_job(model_name="az_speech_base", dataset_version=None, reque
             "prepared_dir": prepared["prepared_dir"],
             "metadata_csv_path": prepared["metadata_csv_path"],
         }
+    finally:
+        audio_cache_dir = Path(prepared["prepared_dir"]) / "audio_cache"
+        if audio_cache_dir.exists():
+            shutil.rmtree(audio_cache_dir, ignore_errors=True)
 
 
 def get_approved_training_samples():
@@ -376,6 +384,7 @@ def get_approved_training_samples():
                     s.prompt_text,
                     s.raw_path,
                     s.processed_path,
+                    s.processed_file_id,
                     s.audio_url,
                     s.storage_backend,
                     s.storage_root,
@@ -395,9 +404,12 @@ def get_approved_training_samples():
 
     samples = []
     for row in rows:
+        sid = row.get("submission_id")
+        file_id = row.get("processed_file_id")
         samples.append(
             {
-                "submission_id": row.get("submission_id"),
+                "submission_id": sid,
+                "sample_id": f"crowd:{sid}",
                 "speaker_id": row.get("speaker_id"),
                 "telegram_user_id": row.get("telegram_user_id"),
                 "gender": row.get("gender"),
@@ -407,11 +419,22 @@ def get_approved_training_samples():
                 "raw_path": row.get("raw_path"),
                 "processed_path": row.get("processed_path"),
                 "audio_url": row.get("audio_url"),
-                "storage_backend": row.get("storage_backend"),
+                "storage_backend": "telegram" if file_id else row.get("storage_backend"),
                 "storage_root": row.get("storage_root"),
+                "storage_file_id": file_id,
+                "source_type": "crowd",
+                "purpose": "tts_and_stt",
                 "created_at": row.get("created_at").isoformat() if row.get("created_at") else None,
             }
         )
+
+    try:
+        from services import youtube_pipeline_service  # noqa: PLC0411
+
+        samples.extend(youtube_pipeline_service.get_verified_training_samples())
+    except Exception:
+        pass
+
     return samples
 
 
@@ -519,41 +542,65 @@ def prepare_training_inputs(manifest_path=None, dataset_version=None):
 
     prepared_count = 0
     skipped_count = 0
+    hydrated_count = 0
+    audio_cache_dir = prepared_dir / "audio_cache"
 
     with metadata_csv_path.open("w", encoding="utf-8", newline="") as csv_file:
         writer = csv.DictWriter(
             csv_file,
             fieldnames=[
                 "submission_id",
+                "sample_id",
                 "speaker_id",
                 "telegram_user_id",
                 "gender",
+                "source_type",
+                "purpose",
                 "text",
                 "audio_path",
                 "raw_path",
                 "storage_backend",
                 "storage_root",
+                "storage_file_id",
             ],
         )
         writer.writeheader()
 
         for sample in samples:
             processed_path = sample.get("processed_path")
-            if not processed_path or not Path(processed_path).exists():
+            resolved_audio_path = None
+            if processed_path and Path(processed_path).exists():
+                resolved_audio_path = processed_path
+            elif sample.get("storage_file_id") and tg_storage_service.is_configured():
+                safe_stem = str(sample.get("sample_id") or sample.get("submission_id")).replace(":", "_")
+                cached_wav = audio_cache_dir / f"{safe_stem}.wav"
+                try:
+                    downloaded = tg_storage_service.download_file(sample["storage_file_id"], cached_wav)
+                    if downloaded and downloaded.exists():
+                        resolved_audio_path = str(downloaded)
+                        hydrated_count += 1
+                except Exception:
+                    resolved_audio_path = None
+
+            if not resolved_audio_path:
                 skipped_count += 1
                 continue
 
             writer.writerow(
                 {
                     "submission_id": sample.get("submission_id"),
+                    "sample_id": sample.get("sample_id") or f"crowd:{sample.get('submission_id')}",
                     "speaker_id": sample.get("speaker_id"),
                     "telegram_user_id": sample.get("telegram_user_id"),
                     "gender": sample.get("gender"),
+                    "source_type": sample.get("source_type") or "crowd",
+                    "purpose": sample.get("purpose") or "tts_and_stt",
                     "text": sample.get("prompt_text"),
-                    "audio_path": processed_path,
+                    "audio_path": resolved_audio_path,
                     "raw_path": sample.get("raw_path"),
                     "storage_backend": sample.get("storage_backend"),
                     "storage_root": sample.get("storage_root"),
+                    "storage_file_id": sample.get("storage_file_id") or "",
                 }
             )
             prepared_count += 1
@@ -570,6 +617,7 @@ def prepare_training_inputs(manifest_path=None, dataset_version=None):
                 "metadata_csv_path": str(metadata_csv_path),
                 "prepared_sample_count": prepared_count,
                 "skipped_sample_count": skipped_count,
+                "hydrated_from_telegram_count": hydrated_count,
                 "generated_at": datetime.utcnow().isoformat() + "Z",
             },
             ensure_ascii=True,
@@ -586,6 +634,7 @@ def prepare_training_inputs(manifest_path=None, dataset_version=None):
         "summary_json_path": str(summary_json_path),
         "prepared_sample_count": prepared_count,
         "skipped_sample_count": skipped_count,
+        "hydrated_from_telegram_count": hydrated_count,
     }
 
 

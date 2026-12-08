@@ -145,6 +145,7 @@ class TrainingPrepareResult(BaseModel):
     summary_json_path: str
     prepared_sample_count: int
     skipped_sample_count: int
+    hydrated_from_telegram_count: int = 0
 
 
 class AggregatedTrainingPrepareResult(TrainingPrepareResult):
@@ -293,8 +294,33 @@ class FinalEngineEvaluationResult(BaseModel):
 
 class YoutubeIngestReq(BaseModel):
     url: str
-    max_segments: int = 50
+    max_segments: int = 150
     speaker_id: str = "youtube"
+    purpose: str = "stt_only"
+    prune_local: bool = False
+
+
+class YoutubeBatchIngestReq(BaseModel):
+    urls: list[str]
+    max_segments: int = 150
+    max_videos: int = 10
+    speaker_id: str = "youtube"
+    purpose: str = "stt_only"
+    transcribe: bool = True
+    prune_local: bool = True
+    skip_existing: bool = True
+
+
+class YoutubeBatchIngestResult(BaseModel):
+    status: str
+    sources_expanded: int = 0
+    ingested: int = 0
+    skipped_existing: int = 0
+    failed: int = 0
+    segments_kept: int = 0
+    transcribed: int = 0
+    results: list[dict] = []
+    error: str | None = None
 
 
 class YoutubeSegment(BaseModel):
@@ -364,6 +390,12 @@ class TranscriptVerifyReq(BaseModel):
     video_id: str
     path: str
     action: str  # approve | reject
+
+
+class TranscriptEditReq(BaseModel):
+    video_id: str
+    path: str
+    text: str
 
 
 class TranscriptVerifyResult(BaseModel):
@@ -627,11 +659,36 @@ def youtube_ingest(req: YoutubeIngestReq):
     """Download a YouTube URL and split it into segments (tools/youtube_ingest.py)."""
     try:
         return youtube_pipeline_service.ingest_url(
-            req.url, max_segments=req.max_segments, speaker_id=req.speaker_id
+            req.url,
+            max_segments=req.max_segments,
+            speaker_id=req.speaker_id,
+            purpose=req.purpose,
+            prune_local=req.prune_local,
         )
     except Exception as exc:
         traceback.print_exc()
         return YoutubeIngestResult(status="failed", url=req.url, error=str(exc)[:500])
+
+
+@app.post("/youtube/ingest-batch", response_model=YoutubeBatchIngestResult)
+def youtube_ingest_batch(req: YoutubeBatchIngestReq):
+    """Expand playlists/channels/multiple URLs and ingest into Telegram storage."""
+    try:
+        return YoutubeBatchIngestResult(
+            **youtube_pipeline_service.ingest_batch(
+                req.urls,
+                max_segments=req.max_segments,
+                max_videos=req.max_videos,
+                speaker_id=req.speaker_id,
+                purpose=req.purpose,
+                transcribe=req.transcribe,
+                prune_local=req.prune_local,
+                skip_existing=req.skip_existing,
+            )
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return YoutubeBatchIngestResult(status="failed", error=str(exc)[:500])
 
 
 @app.post("/youtube/transcribe", response_model=YoutubeTranscribeResult)
@@ -659,6 +716,18 @@ def youtube_transcript_verify(req: TranscriptVerifyReq):
     try:
         return TranscriptVerifyResult(
             **youtube_pipeline_service.verify_transcript(req.video_id, req.path, req.action)
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return TranscriptVerifyResult(status="failed", error=str(exc)[:500])
+
+
+@app.post("/youtube/transcripts/edit", response_model=TranscriptVerifyResult)
+def youtube_transcript_edit(req: TranscriptEditReq):
+    """Human edit: save corrected transcript and mark verified_human."""
+    try:
+        return TranscriptVerifyResult(
+            **youtube_pipeline_service.edit_transcript(req.video_id, req.path, req.text)
         )
     except Exception as exc:
         traceback.print_exc()
