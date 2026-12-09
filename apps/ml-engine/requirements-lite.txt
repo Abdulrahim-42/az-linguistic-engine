@@ -1,4 +1,4 @@
-# Python 3.12 hackathon runtime (no Coqui XTTS stack).
+# Python 3.12 runtime (no Coqui XTTS stack; torch lives in requirements-train.txt).
 # Full XTTS runtime stays in requirements-xtts-runtime.txt (needs Python 3.11).
 fastapi
 uvicorn
@@ -13,3 +13,6 @@ psycopg[binary]
 webrtcvad-wheels
 edge-tts
 yt-dlp
+polars
+prometheus-client
+psutil

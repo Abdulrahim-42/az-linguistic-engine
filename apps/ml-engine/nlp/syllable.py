@@ -1,4 +1,4 @@
-VOWELS = "aəiouöü"
+VOWELS = "aeəıioöuü"
 
 def split_syllables(word: str):
     """

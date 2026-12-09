@@ -2,7 +2,10 @@ import os
 import sys
 import tempfile
 import asyncio
+import time
 from pathlib import Path
+
+import soundfile as sf
 
 try:
     import torch
@@ -10,10 +13,16 @@ except ImportError:
     torch = None
 
 from pydub import AudioSegment
+from services.config import FINAL_ENGINES_DIR, ROOT_DIR
 from services.final_engine_service import get_final_gender_engine_state
+from services.metrics_service import observe_tts
 from services.profile_memory_service import (
     get_aggregated_gender_reference_audios,
 )
+from training.quarantine import enforce_offline_env, verify_local_model_dir
+from tts.frontend import normalize_az_text
+
+_VITS_CACHE: dict[str, tuple[object, object]] = {}
 
 try:
     import transformers
@@ -218,20 +227,85 @@ def edge_tts_synthesize(text, gender="female"):
     return wav_tmp.name
 
 
+def _resolve_local_vits_dir(gender: str) -> Path | None:
+    candidates = [
+        FINAL_ENGINES_DIR / gender / "vits",
+        ROOT_DIR / "apps" / "ml-engine" / "data" / "models" / f"tts_{gender}",
+    ]
+    for path in candidates:
+        if path.exists() and any(path.rglob("*.safetensors")):
+            return path
+    return None
+
+
+def _synthesize_with_local_vits(text: str, gender: str):
+    if torch is None:
+        return None, "none"
+    model_dir = _resolve_local_vits_dir(gender)
+    if model_dir is None:
+        return None, "none"
+
+    enforce_offline_env()
+    verify_local_model_dir(model_dir)
+    key = str(model_dir)
+    if key not in _VITS_CACHE:
+        from transformers import AutoTokenizer, VitsModel
+
+        tokenizer = AutoTokenizer.from_pretrained(key, local_files_only=True)
+        model = VitsModel.from_pretrained(key, local_files_only=True)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = model.to(device).eval()
+        _VITS_CACHE[key] = (tokenizer, model)
+
+    tokenizer, model = _VITS_CACHE[key]
+    device = next(model.parameters()).device
+    inputs = tokenizer(text, return_tensors="pt").to(device)
+    with torch.no_grad():
+        waveform = model(**inputs).waveform[0].cpu().numpy()
+    sr = int(getattr(model.config, "sampling_rate", 16000) or 16000)
+    wav_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+    wav_tmp.close()
+    sf.write(wav_tmp.name, waveform, sr)
+    return wav_tmp.name, f"local-vits-az-{gender}"
+
+
+def _audio_duration_s(wav_path: str) -> float:
+    try:
+        info = sf.info(wav_path)
+        return (info.frames / float(info.samplerate)) if info.samplerate else 0.0
+    except Exception:
+        return 0.0
+
+
 def synthesize_voice(text, speaker_wav=None, profile_key="default_female"):
     if not text or not text.strip():
         return None, "error"
 
+    spoken_text = normalize_az_text(text) or text.strip()
+    gender = "male" if profile_key == "default_male" else "female"
+    started = time.time()
+
     try:
-        audio_file, engine_name = _synthesize_with_xtts(text, speaker_wav, profile_key)
+        audio_file, engine_name = _synthesize_with_local_vits(spoken_text, gender)
         if audio_file:
+            observe_tts(engine_name, "ok", time.time() - started, _audio_duration_s(audio_file))
+            return audio_file, engine_name
+    except Exception as exc:
+        print(f"Local VITS path unavailable: {exc}")
+
+    try:
+        audio_file, engine_name = _synthesize_with_xtts(spoken_text, speaker_wav, profile_key)
+        if audio_file:
+            observe_tts(engine_name, "ok", time.time() - started, _audio_duration_s(audio_file))
             return audio_file, engine_name
     except Exception as exc:
         print(f"XTTS path unavailable: {exc}")
 
-    gender = "male" if profile_key == "default_male" else "female"
     try:
-        return edge_tts_synthesize(text, gender), "edge-tts-az"
+        audio_file = edge_tts_synthesize(spoken_text, gender)
+        observe_tts("edge-tts-az", "ok", time.time() - started, _audio_duration_s(audio_file))
+        return audio_file, "edge-tts-az"
     except Exception as exc:
         print(f"Edge-TTS fallback failed: {exc}")
+        observe_tts("none", "error", time.time() - started, 0.0)
         return None, "error"

@@ -1,6 +1,6 @@
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Request, Response, UploadFile
 from pydantic import BaseModel
-import base64, logging, os, sys, traceback
+import base64, logging, os, sys, time, traceback
 
 # Make app-level progress logs (Gemini retries, ingest steps) visible in uvicorn output
 logging.basicConfig(
@@ -19,7 +19,8 @@ except ImportError as e:
     TTS_AVAILABLE = False
     
 from services.analyzer_service import analyze_text
-from services import gemini_service, youtube_pipeline_service
+from services import corpus_analytics_service, gemini_service, metrics_service, stt_service, youtube_pipeline_service
+from tts.frontend import prepare_for_tts
 from services.dataset_consistency_service import (
     list_missing_processed_submissions,
     repair_missing_processed_submissions,
@@ -414,7 +415,45 @@ class TranscribeResult(BaseModel):
     unverified: bool = True  # candidate until a human verifies (sovereignty §8)
 
 
+class ParquetExportReq(BaseModel):
+    dataset_version: str | None = None
+    purpose_filter: str | None = None
+    val_ratio: float = 0.1
+    test_ratio: float = 0.1
+
+
+class STTResult(BaseModel):
+    status: str
+    engine: str = "none"
+    text: str | None = None
+    normalized_text: str | None = None
+    duration_s: float | None = None
+    rtf: float | None = None
+    error: str | None = None
+
+
 app = FastAPI()
+
+
+@app.middleware("http")
+async def _prometheus_middleware(request: Request, call_next):
+    started = time.time()
+    response = await call_next(request)
+    if request.url.path != "/metrics":
+        metrics_service.observe_http(
+            request.method,
+            request.url.path,
+            response.status_code,
+            time.time() - started,
+        )
+    return response
+
+
+@app.get("/metrics")
+def prometheus_metrics():
+    """Prometheus scrape endpoint for CPU/RAM/GPU, RTF, and corpus gauges."""
+    payload, media_type = metrics_service.render_metrics()
+    return Response(content=payload, media_type=media_type)
 
 @app.post("/tts")
 def tts(req: TTSReq):
@@ -494,6 +533,36 @@ def tts(req: TTSReq):
 def analyze(req: AnalyzeReq):
     text = req.text
     return analyze_text(text)
+
+
+@app.post("/normalize")
+def normalize_text_endpoint(req: AnalyzeReq):
+    """S0 Azerbaijani text normalization + IPA phoneme sequence."""
+    return prepare_for_tts(req.text)
+
+
+@app.get("/dataset/analytics")
+def dataset_analytics():
+    """Polars-powered corpus analytics across crowd + verified YouTube samples."""
+    return corpus_analytics_service.summarize_corpus()
+
+
+@app.post("/dataset/export-parquet")
+def dataset_export_parquet(req: ParquetExportReq):
+    """Export deterministic Polars Parquet train/val/test splits for PyTorch training."""
+    return corpus_analytics_service.export_parquet_splits(
+        dataset_version=req.dataset_version,
+        purpose_filter=req.purpose_filter,
+        val_ratio=req.val_ratio,
+        test_ratio=req.test_ratio,
+    )
+
+
+@app.post("/stt", response_model=STTResult)
+async def stt_transcribe(file: UploadFile = File(...)):
+    """Offline sovereign Azerbaijani STT using local Whisper/Wav2Vec2 weights."""
+    data = await file.read()
+    return STTResult(**stt_service.transcribe_audio_bytes(data))
 
 
 @app.post("/jobs/process-next", response_model=ProcessingJobResult)

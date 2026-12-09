@@ -546,11 +546,11 @@ def auto_label_gender(video_id: str | None = None) -> dict:
             else:
                 last_error = result.get("error")
         attempted += 1
-        if not votes:
-            # quota/auth/network → retryable next visit
+        if not votes or len(votes) < len(samples):
+            # partial/full quota/auth/network error → do not accept a 1-vote guess
             provenance["speaker_gender_tried"] = "error"
             _write_prov(prov_path, provenance)
-            details.append({"video_id": vid, "gender": None, "detail": last_error or "no votes"})
+            details.append({"video_id": vid, "gender": None, "detail": last_error or f"incomplete votes {votes}"})
             err = last_error or ""
             if "429" in err or "retries exhausted" in err or "auth" in err:
                 # persistent/global failure — no point grinding the remaining videos

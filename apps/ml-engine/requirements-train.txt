@@ -1,0 +1,12 @@
+# GPU / Sovereign Training Dependencies (install only on training host / with user approval)
+# Includes PyTorch + HuggingFace Transformers + Datasets + Evaluation metrics.
+-r requirements-lite.txt
+torch
+torchaudio
+transformers>=4.44.0
+datasets>=2.20.0
+accelerate>=0.34.0
+safetensors>=0.4.4
+jiwer>=3.0.4
+scipy
+librosa

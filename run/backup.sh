@@ -29,15 +29,26 @@ sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
 
 # --- DB dump (holds submissions + Telegram file_ids) ---
 DB_DUMP="$DEST/azlingo-db-$STAMP.sql"
-DB_PW="$(grep -E '^DB_PASSWORD=' "$REPO/.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)"
+_env_val() {
+  grep -E "^$1=" "$REPO/.env" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true
+}
+DB_PW="$(_env_val DB_PASSWORD)"
+DB_USER="$(_env_val DB_USER)"
+DB_NAME="$(_env_val DB_NAME)"
+DB_USER="${DB_USER:-az_speech}"
+DB_NAME="${DB_NAME:-az_speech_ml}"
 if command -v pg_dump >/dev/null 2>&1 && [ -n "$DB_PW" ]; then
-  PGPASSWORD="$DB_PW" pg_dump -h 127.0.0.1 -U az_speech -d az_speech_ml > "$DB_DUMP" 2>/dev/null \
+  PGPASSWORD="$DB_PW" pg_dump -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" > "$DB_DUMP" 2>/dev/null \
     || { rm -f "$DB_DUMP"; DB_DUMP=""; }
+else
+  DB_DUMP=""
 fi
 
 # --- copy #3: private Telegram channel (AzLingo BackUps) ---
-TG_CHANNEL_ID="-1005832912899"
-BOT_TOKEN="$(grep -E '^BOT_TOKEN=' "$REPO/.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || true)"
+TG_CHANNEL_ID="$(_env_val TELEGRAM_STORAGE_CHAT_ID)"
+TG_CHANNEL_ID="${TG_CHANNEL_ID:--1005832912899}"
+BOT_TOKEN="$(_env_val BOT_TOKEN)"
+[ -n "$BOT_TOKEN" ] || BOT_TOKEN="$(_env_val TELEGRAM_TOKEN)"
 
 TG_OK=1
 tg_upload() {
@@ -72,7 +83,7 @@ if [ -n "$BOT_TOKEN" ]; then
     echo "Telegram     : uploaded OK to channel $TG_CHANNEL_ID"
     # KEEP_LOCAL=1 keeps a local copy too; default = Telegram only
     if [ "${KEEP_LOCAL:-0}" != "1" ]; then
-      rm -f "$ARCHIVE" "$ARCHIVE.sha256" "$DEST/azlingo-audio-$STAMP.tar.gz"
+      rm -f "$ARCHIVE" "$ARCHIVE.sha256" "$DEST/azlingo-audio-$STAMP.tar.gz" ${DB_DUMP:+"$DB_DUMP"}
       echo "Local copies : removed (Telegram confirmed)"
     fi
   else
