@@ -12,9 +12,9 @@ BTN_TTS = "Text to Speech"
 BTN_REVIEW = "Admin Review Bölməsi"
 BTN_USERS = "User İdarəetməsi"
 BTN_DATASET_SUMMARY = "Dataset Summary"
-BTN_CREATE_TRAINING = "Training Job Yarat"
-BTN_TRAINING_STATUS = "Training Status"
-BTN_SYNTHESIS_TRAINER_STATUS = "Synthesis Trainer Status"
+BTN_EXPORT_COLAB = "Colab Dataset Export"
+BTN_MONITOR = "System Monitor"
+BTN_VIDEOS = "Videolar & Səslər"
 BTN_YOUTUBE = "YouTube İngest"
 BTN_TX_REVIEW = "Transkript Yoxla"
 BTN_CHANGE_PIN = "PIN-i Dəyiş"
@@ -32,6 +32,14 @@ BTN_PROMOTE_ADMIN = "Admin Et"
 BTN_PROMOTE_SUPER = "Super Admin Et"
 BTN_DEMOTE_USER = "User Et"
 
+BTN_VID_NEXT = "Növbəti Video"
+BTN_VID_MALE = "Kişi Et"
+BTN_VID_FEMALE = "Qadın Et"
+BTN_VID_UNKNOWN = "Naməlum Et"
+BTN_VID_TTS = "TTS+STT Et"
+BTN_VID_STT = "Yalnız STT Et"
+BTN_VID_APPROVE = "✓ Videonu Toplu Təsdiqlə"
+
 STATE_PANEL = "admin_panel"
 STATE_USERS = "admin_users"
 STATE_REVIEW = "admin_review"
@@ -40,16 +48,28 @@ STATE_CHANGE_PIN = "admin_change_pin"
 STATE_CHANGE_PIN_CONFIRM = "admin_change_pin_confirm"
 STATE_YOUTUBE = "admin_youtube"
 STATE_TX_REVIEW = "admin_tx_review"
+STATE_VIDEOS = "admin_videos"
 
 
 def build_admin_menu(role: str):
     rows = [[BTN_REVIEW], [BTN_USERS], [BTN_DATASET_SUMMARY], [BTN_CHANGE_PIN, BTN_LOGOUT], [BTN_ML, BTN_TTS]]
     if role == "super_admin":
-        rows.insert(3, [BTN_CREATE_TRAINING, BTN_TRAINING_STATUS])
-        rows.insert(4, [BTN_SYNTHESIS_TRAINER_STATUS, BTN_YOUTUBE])
-        rows.insert(5, [BTN_TX_REVIEW])
-        rows.insert(6, [BTN_ADMINS])
+        rows.insert(3, [BTN_EXPORT_COLAB, BTN_MONITOR])
+        rows.insert(4, [BTN_YOUTUBE, BTN_TX_REVIEW])
+        rows.insert(5, [BTN_VIDEOS, BTN_ADMINS])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+
+
+def build_videos_menu():
+    return ReplyKeyboardMarkup(
+        [
+            [BTN_VID_MALE, BTN_VID_FEMALE, BTN_VID_UNKNOWN],
+            [BTN_VID_TTS, BTN_VID_STT],
+            [BTN_VID_APPROVE, BTN_VID_NEXT],
+            [BTN_BACK_PANEL],
+        ],
+        resize_keyboard=True,
+    )
 
 
 def build_user_menu(role: str):
@@ -148,33 +168,68 @@ async def show_dataset_summary(update: Update, session: dict):
     )
 
 
-async def create_training_job(update: Update, session: dict):
-    await update.message.reply_text(
-        "Training job hazırlanır (Telegram saxlancdan səslər yoxlanılır)..."
+async def show_current_video(update: Update, session: dict):
+    payload = await asyncio.to_thread(ml_engine_service.fetch_all_videos)
+    videos = (payload or {}).get("videos") or []
+    if not videos:
+        await update.message.reply_text(
+            "Hələ YouTube videosu yoxdur.",
+            reply_markup=build_admin_menu(session.get("admin_role", "admin")),
+        )
+        return
+    idx = int(session.get("video_idx") or 0) % len(videos)
+    session["video_idx"] = idx
+    v = videos[idx]
+    session["current_video_id"] = v.get("video_id")
+    g_map = {"male": "Kişi", "female": "Qadın", "unknown": "Naməlum"}
+    p_map = {"tts_and_stt": "TTS + STT (təmiz tək səs)", "stt_only": "Yalnız STT"}
+    mins = round(float(v.get("seconds") or 0.0) / 60.0, 2)
+    text = (
+        f"Video {idx + 1}/{len(videos)}\n\n"
+        f"ID: {v.get('video_id')}\n"
+        f"Başlıq: {(v.get('title') or '-')[:70]}\n"
+        f"Səs cinsi: {g_map.get(v.get('speaker_gender'), v.get('speaker_gender'))} ({v.get('speaker_gender_source', '-')})\n"
+        f"Təyinat: {p_map.get(v.get('purpose'), v.get('purpose'))}\n"
+        f"Segmentlər: {v.get('verified_human', 0)} təsdiqli / {v.get('transcribed', 0)} TX / {v.get('kept', 0)} cəmi ({mins} dəq)"
     )
-    payload = await asyncio.to_thread(
-        ml_engine_service.create_training_job,
-        requested_by=str(update.effective_user.id),
-    )
-    if payload:
-        session["last_training_dataset_version"] = payload.get("dataset_version")
-        session["last_training_dir"] = payload.get("training_dir")
+    await update.message.reply_text(text, reply_markup=build_videos_menu())
+
+
+async def show_system_monitor(update: Update, session: dict):
+    payload = await asyncio.to_thread(ml_engine_service.fetch_system_monitor)
     await update.message.reply_text(
-        ml_engine_service.build_training_job_text(payload),
+        ml_engine_service.build_system_monitor_text(payload),
         reply_markup=build_admin_menu(session.get("admin_role", "admin")),
     )
 
 
-async def show_training_status(update: Update, session: dict):
-    payload = ml_engine_service.fetch_training_status()
+async def export_colab_dataset(update: Update, session: dict):
     await update.message.reply_text(
-        ml_engine_service.build_training_status_text(payload),
+        "Polars ilə Colab üçün Parquet dataset splitləri (train/val/test) hazırlanır..."
+    )
+    payload = await asyncio.to_thread(ml_engine_service.export_colab_parquet)
+    await update.message.reply_text(
+        ml_engine_service.build_colab_export_text(payload),
         reply_markup=build_admin_menu(session.get("admin_role", "admin")),
     )
+
+
+async def _bg_transcribe_and_notify(bot, chat_id: int, video_id: str):
+    """Run Gemini transcription in the background without blocking the user's chat."""
+    try:
+        transcribe_payload = await asyncio.to_thread(
+            ml_engine_service.transcribe_youtube, video_id
+        )
+        await bot.send_message(
+            chat_id=chat_id,
+            text=ml_engine_service.build_youtube_transcribe_text(transcribe_payload),
+        )
+    except Exception as exc:
+        logger.warning("Background transcribe notify failed for %s: %s", video_id, exc)
 
 
 async def process_youtube_url(update: Update, session: dict, url: str):
-    """Ingest a YouTube URL, then Gemini-transcribe the segments (sovereignty §8)."""
+    """Ingest a YouTube URL, then Gemini-transcribe the segments in background."""
     role = session.get("admin_role", "admin")
     await update.message.reply_text(
         "YouTube ingest başladı — yükləmə və bölünmə bir neçə dəqiqə çəkə bilər..."
@@ -185,14 +240,21 @@ async def process_youtube_url(update: Update, session: dict, url: str):
     await update.message.reply_text(ml_engine_service.build_youtube_ingest_text(payload))
 
     if payload and payload.get("status") == "ok" and payload.get("segments_kept", 0) > 0:
+        mon = await asyncio.to_thread(ml_engine_service.fetch_system_monitor)
+        gem = (mon or {}).get("gemini") or {}
+        gstats = gem.get("stats") or {}
+        cooldowns = gem.get("cooldowns_seconds") or {}
+        cd_txt = ", ".join(f"{m} ({s}s)" for m, s in cooldowns.items()) if cooldowns else "yoxdur"
         await update.message.reply_text(
-            "Gemini transkripsiya başladı... (free tier, bir neçə dəqiqə)"
+            "Gemini transkripsiya arxa planda başladı.\n"
+            f"• Model: {gstats.get('last_model') or gem.get('primary_model', '-')}\n"
+            f"• Gemini limit (429): {gstats.get('rate_limited_429', 0)} | Cooldown: {cd_txt}\n"
+            "Botu indi sərbəst işlədə bilərsiniz (`System Monitor` / `Transkript Yoxla`)."
         )
-        transcribe_payload = await asyncio.to_thread(
-            ml_engine_service.transcribe_youtube, payload["video_id"]
-        )
-        await update.message.reply_text(
-            ml_engine_service.build_youtube_transcribe_text(transcribe_payload)
+        asyncio.create_task(
+            _bg_transcribe_and_notify(
+                update.get_bot(), update.effective_chat.id, payload["video_id"]
+            )
         )
 
     await update.message.reply_text(
@@ -227,31 +289,6 @@ async def process_youtube_batch(update: Update, session: dict, urls: list[str]):
         title = (item.get("title") or item.get("video_id") or item.get("url") or "-")[:40]
         lines.append(f"• {title} → {item.get('status')} (kept={item.get('segments_kept', 0)}, tx={item.get('transcribed', 0)})")
     await update.message.reply_text("\n".join(lines), reply_markup=build_admin_menu(role))
-
-
-async def show_synthesis_trainer_status(update: Update, session: dict):
-    dataset_version = session.get("last_training_dataset_version")
-    training_dir = session.get("last_training_dir")
-
-    if not dataset_version:
-        training_jobs_payload = ml_engine_service.fetch_training_status(limit=10)
-        jobs = (training_jobs_payload or {}).get("jobs") or []
-        preferred_job = next((job for job in jobs if job.get("status") == "completed"), None)
-        fallback_job = jobs[0] if jobs else None
-        selected_job = preferred_job or fallback_job
-        if selected_job:
-            dataset_version = selected_job.get("dataset_version")
-            session["last_training_dataset_version"] = dataset_version
-            session["last_training_dir"] = None
-
-    payload = ml_engine_service.fetch_synthesis_trainer_status(
-        dataset_version=dataset_version,
-        training_dir=training_dir,
-    )
-    await update.message.reply_text(
-        ml_engine_service.build_synthesis_trainer_status_text(payload),
-        reply_markup=build_admin_menu(session.get("admin_role", "admin")),
-    )
 
 
 async def show_next_user(update: Update, session: dict):
@@ -421,16 +458,18 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         await show_dataset_summary(update, session)
         return True
 
-    if role == "super_admin" and text == BTN_CREATE_TRAINING:
-        await create_training_job(update, session)
+    if role == "super_admin" and text == BTN_EXPORT_COLAB:
+        await export_colab_dataset(update, session)
         return True
 
-    if role == "super_admin" and text == BTN_TRAINING_STATUS:
-        await show_training_status(update, session)
+    if role == "super_admin" and text == BTN_MONITOR:
+        await show_system_monitor(update, session)
         return True
 
-    if role == "super_admin" and text == BTN_SYNTHESIS_TRAINER_STATUS:
-        await show_synthesis_trainer_status(update, session)
+    if role == "super_admin" and text == BTN_VIDEOS:
+        push_admin_state(session, STATE_VIDEOS)
+        session["video_idx"] = 0
+        await show_current_video(update, session)
         return True
 
     if role == "super_admin" and text == BTN_YOUTUBE:
@@ -478,7 +517,39 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
             await admin_review_module.show_next_review(update, context, session)
         elif next_state == STATE_ADMINS:
             await show_next_admin(update, session)
+        elif next_state == STATE_VIDEOS:
+            await show_current_video(update, session)
         return True
+
+    if mode == STATE_VIDEOS:
+        vid = session.get("current_video_id")
+        if text == BTN_VID_NEXT:
+            session["video_idx"] = int(session.get("video_idx") or 0) + 1
+            await show_current_video(update, session)
+            return True
+        if not vid:
+            await show_current_video(update, session)
+            return True
+        if text in (BTN_VID_MALE, BTN_VID_FEMALE, BTN_VID_UNKNOWN):
+            g_val = {BTN_VID_MALE: "male", BTN_VID_FEMALE: "female", BTN_VID_UNKNOWN: "unknown"}[text]
+            res = await asyncio.to_thread(ml_engine_service.set_video_gender, vid, g_val)
+            msg = f"Cins yadda saxlanıldı: {text} ✓" if (res or {}).get("status") == "ok" else "Xəta: cins saxlanılmadı."
+            await update.message.reply_text(msg)
+            await show_current_video(update, session)
+            return True
+        if text in (BTN_VID_TTS, BTN_VID_STT):
+            p_val = "tts_and_stt" if text == BTN_VID_TTS else "stt_only"
+            res = await asyncio.to_thread(ml_engine_service.set_video_purpose, vid, p_val)
+            msg = f"Təyinat yadda saxlanıldı: {text} ✓" if (res or {}).get("status") == "ok" else "Xəta: təyinat saxlanılmadı."
+            await update.message.reply_text(msg)
+            await show_current_video(update, session)
+            return True
+        if text == BTN_VID_APPROVE:
+            res = await asyncio.to_thread(ml_engine_service.verify_youtube_video_bulk, vid)
+            cnt = (res or {}).get("approved_count", 0)
+            await update.message.reply_text(f"Video ({vid}) üzrə {cnt} segment təsdiqləndi ✓")
+            await show_current_video(update, session)
+            return True
 
     if mode == STATE_USERS:
         if text == BTN_NEXT_USER:

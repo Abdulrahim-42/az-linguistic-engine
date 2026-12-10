@@ -11,12 +11,12 @@
 | Key | Value |
 |---|---|
 | Repo | `az-linguistic-engine` (local: `~/az-linguistic-engine`, branch `main`) |
-| Goal | Sovereign Azerbaijani speech system: crowdsourced data collection + TTS via 1 Telegram bot |
-| Official target | **AzlingoBot** — gov platform (LLM+NLP+STT+TTS+RAG). Docs: `~/Desktop/AzLingoBot/*.docx` |
-| Role of this repo | Seed only: **collection layer (Phase 6) + TTS pilot (§9)**. Not the LLM/RAG/infra part |
-| Owner | 1 person, student. No server (school server cancelled), no GPU |
-| Language | Python 3.12 (`requirements-lite.txt`). Python 3.11 = legacy only |
-| Status | Prototype / pilot. Works: Edge-TTS + collection. Dead: XTTS, STT, real training |
+| Goal | **AzLingo 1.0** — Azerbaijani STT + TTS startup engine (24/7 bot collection + Telegram storage + Colab GPU training) |
+| Track | Independent Azerbaijani speech startup (open code & shareable `.md` docs; only `.env` secrets stay private) |
+| Role of this repo | End-to-end collection layer, Polars Parquet exporter, FastAPI TTS/STT runtime, and Colab GPU training pipeline |
+| Owner | Entrepreneur + AI/ML Architect (`main` branch). 24/7 collection runs on Oracle VM (`myserver`); PyTorch GPU training runs on Google Colab |
+| Language | Python 3.12 (`requirements-lite.txt` on server; `requirements-train.txt` / Colab GPU for PyTorch training) |
+| Status | Live on Oracle VM (`az-ml-engine`, `az-telegram-bot`, `az-backup.timer`). Fake stub removed; Colab Whisper+VITS training ready |
 
 ## 2. Repo map
 
@@ -32,7 +32,8 @@ apps/
     tts/synthesize.py← ENGINE ROUTER: XTTS→Edge fallback chain
     nlp/             ← phoneme.py (AZ G2P, IPA) + syllable/morphology/lemma/tokenizer = STUBS ~250 LOC
     pipeline/        ← orchestrator + dataset_loader + feature_builder + speaker_profile_builder
-    services/        ← 11 services: training(620L) synthesis_trainer(573, STUB) processing(420) final_engine(417) profile_memory(363) dataset_consistency(197) analyzer config + gemini_service + youtube_pipeline_service
+    services/        ← `training` (readiness/manifests/prep), `processing`, `corpus_analytics` (Polars), `metrics` (Prometheus), `stt_service`, `tg_storage_service`, `gemini_service`, `youtube_pipeline_service`, `final_engine`, `profile_memory`, `dataset_consistency`, `analyzer`, `config`
+    training/        ← `train_stt.py` (Whisper/Wav2Vec2), `train_tts.py`, `quarantine.py` (optional offline flags)
     data/tts-home/   ← TTS_HOME model cache
     requirements-lite.txt      ← active py3.12 deps
     requirements-xtts-runtime.txt ← legacy py3.11+XTTS, do not install on 3.12
@@ -45,8 +46,9 @@ data/telegram-collector-dataset/
   prompts/sentences.txt ← TRAKED: AZ sentences users read
 docs/                ← 22 files: architecture.md, status-roadmap.md, dataset-schema.md,
                        server-*.md (obsolete-ish: no server now), *.sql migrations
-run/RUN.md           ← how to run (Linux, py3.12)
-run/backup.sh        ← 3-2-1 backup: tar data+docs → ~/az-backups (+sha256)
+run/RUN.md           ← how to run locally / systemd notes
+run/colab_train_azlingo.ipynb ← Google Colab GPU notebook (Whisper STT + VITS TTS fine-tuning)
+run/backup.sh        ← 3-2-1 backup: Postgres dump + docs → Telegram channel `-1005832912899` (+sha256)
 apps/ml-engine/tools/youtube_ingest.py ← 2nd ingest door: URL/local → split → records.csv + provenance (report §7 gateway)
 artifacts/           ← generated: manifests, trainer state, final-engines (git-ignored)
 ```
@@ -83,7 +85,7 @@ Telegram user ⇄ telegram-bot (polling) ──POST 127.0.0.1:5001/tts──▶ 
 | engines | `edge-tts-az`, `xtts`, `final-male-xtts` — planned: `mms-az-vits` (facebook/mms-tts-azj) |
 | `approved` | submission passed admin review = training-eligible |
 | readiness | `GET /training/readiness` → counts vs thresholds (20 total / 10 male / 10 female) |
-| **stub** | `synthesis_trainer_service` SIMULATES loss/metrics — never real training. Label `stub/` |
+| **stub (removed)** | Fake `synthesis_trainer_service.py` / `Training Job Yarat` deleted 2026-12-09; replaced by `Colab Dataset Export` → Polars Parquet |
 | manifests | `artifacts/training-manifests/male_final_*.json` etc. = dataset snapshots |
 | DB tables | `users, prompts, submissions, speaker_profiles, training_jobs` (+admin) |
 | migrations order | `docs/local-base-schema.sql` → db-storage → speaker-profiles → admin-auth → admin-roles → processing-training-jobs → seed-prompts |
@@ -100,7 +102,8 @@ Telegram user ⇄ telegram-bot (polling) ──POST 127.0.0.1:5001/tts──▶ 
 | XTTS | ❌ dead on local py3.12 | university-server deploy (Mar 2026) still runs py3.11+XTTS → **stale, conflicts with local bot** `[?]` |
 | Dataset | 132 approved + 102 `QLx_QzzakVY` (in TG) | 7 crowd (1M) + 125 verified YT (94M/31F, ~19.2m) + 29 `QLx_QzzakVY` (female) pending TX verify + 73 remaining; 155 prompts; **all 228 kept YT segments + 7 crowd pairs stored in TG channel `-1005832912899`**, local audio pruned (`tBgBTnMEPLo/original.webm` 62MB kept locally); Polars `corpus_analytics_service` exports `train/val/test.parquet` |
 | STT | 🔶 code ready (needs weights+torch) | `stt_service.py` + `POST /stt` + `training/train_stt.py` (Whisper/Wav2Vec2, §6 quarantine gate); awaiting GPU+weights |
-| Trainer | real code + stub | `training/train_stt.py` & `train_tts.py` (PyTorch, `requirements-train.txt`); `synthesis_trainer_service` remains labeled `stub` |
+| Runtime | ✅ live on Oracle VM | `myserver` (`92.6.57.31`): `az-ml-engine`, `az-telegram-bot`, `az-backup.timer` running systemd + journald (1 GB RAM + 2 GB swap) |
+| Trainer | ✅ real Colab + local scripts | Fake `synthesis_trainer_service` stub deleted; admin bot `Colab Dataset Export` exports Polars Parquet for `run/colab_train_azlingo.ipynb` (Whisper STT + `finetune-hf-vits` VITS TTS) |
 | Gemini | ✅ fallback chain | key in `.env`. `gemini_service` now uses `model_chain()` + AZ orthography prompt + 503/429 cooldown (`3.6-flash` / `3.5-flash-lite` / `3.7-flash` / `3.1-flash-lite`); all 16 remaining segments transcribed (`unverified_gemini`) |
 | git | ⚠️ uncommitted | `.gitignore`, `synthesize.py`, `app.py`, `RUN.md`, `requirements-lite.txt`, `local-base-schema.sql` pending `[?]` |
 | Secrets | 🔴→✅ | old bot token leaked (logs + `origin/python-integration` .env) → **rotated 2026-12-07** `[?]` |
@@ -108,14 +111,13 @@ Telegram user ⇄ telegram-bot (polling) ──POST 127.0.0.1:5001/tts──▶ 
 
 ## 7. Rules (binding for every AI + human)
 
-1. **Never commit** `.env`, `*.log`, `__pycache__`, `.venv*/`, `artifacts/`, audio.
-2. **Never install** `requirements-xtts-runtime.txt` on py3.12. Never `pip install torch` without user's OK (~2 GB).
-3. **Sovereignty = own weights, no foreign APIs.** Full position: `docs/sovereignty-position.md` — pip packages ✅ (official stack), hosted engines ❌ in production (Edge = dev scaffolding on non-sensitive text only), imported open weights = **untrusted by default, quarantine gate §6 mandatory** (isolated download, safetensors-only, hash+red-team, offline env vars) before any project data touches them. End goal for TTS = **Door A: own weights trained on own corpus from scratch** (viable for TTS/STT; not for LLM). "Create my own" = own data + own weights, never "trust foreign weights".
-4. **Never present stub metrics as real training results.** Say "stub" explicitly.
+1. **Never commit** `.env`, `*.log`, `__pycache__`, `.venv*/`, `artifacts/`, audio. (Source code, modules, and `.md` docs ARE openly shareable.)
+2. **Never install** `requirements-xtts-runtime.txt` on py3.12. Never install full ~2 GB PyTorch on the 1 GB Oracle VM or laptop without owner's OK — train on Google Colab GPU.
+3. **Architecture & open seeds:** Full position in `docs/sovereignty-position.md` — Edge-TTS is dev scaffolding only; AzLingo 1.0 production uses our own fine-tuned PyTorch weights trained on Google Colab from open seeds (`openai/whisper-small`, `facebook/wav2vec2-xls-r-300m`, `facebook/mms-tts-azj`) + our verified corpus.
+4. **Never simulate or fake training metrics.** Always run real PyTorch training & evaluation.
 5. Prefer editing existing `services/` over new folders; keep API style = FastAPI + pydantic response models.
-6. Don't resurrect server/docker plans (no server exists). No containers at this stage.
-7. DB rule: metadata in Postgres, audio only on filesystem.
-8. Update §Status + §Changelog here after any structural change.
+6. DB rule: metadata in Postgres, audio stored in Telegram channel `-1005832912899` (pruned locally to save VM disk).
+7. Update §6 Status + §10 Changelog here after any structural change.
 
 ## 8. AzlingoBot mapping (18 branches → here)
 
@@ -143,8 +145,8 @@ Order: S0 frontend + S1 collect (now) → S2 QC + GPU (month 2) → S3 TTS-from-
 
 ## 10. Changelog (max 5)
 
+- 2026-12-09: **Removed fake stub + AzLingo 1.0 Colab GPU workflow**: deleted `synthesis_trainer_service.py`, `synthesis_training_service.py`, `/training/create-job`, `/training/status`, `/synthesis/*` routes, and bot `Training Job Yarat` buttons; replaced with `Colab Dataset Export` (`POST /dataset/export-parquet`); relaxed strict closed-doc/anti-Colab rules in `docs/sovereignty-position.md`, `docs/engine-build-recipe.md`, and `AGENTS.md`; added `run/colab_train_azlingo.ipynb` and `docs/colab-training-guide.md`.
 - 2026-12-08: **S0 frontend + Polars + Prometheus + Real PyTorch STT/TTS trainers**: added [frontend.py](apps/ml-engine/tts/frontend.py) (`normalize_az_text`, numbers/AZN/dates/times/ordinals, fixed `nlp/syllable.py` 9 vowels + `nlp/phoneme.py`/`tokenizer.py` `I→ı/İ→i`, passed 155/155 prompts + `POST /normalize`); added `polars` `corpus_analytics_service.py` (`GET /dataset/analytics`, `POST /dataset/export-parquet`); added `prometheus-client`+`psutil` `metrics_service.py` (`GET /metrics` + HTTP/RTF/CPU/RAM/GPU/corpus gauges); added §6 `training/quarantine.py`, `train_stt.py` (Whisper/Wav2Vec2), `train_tts.py` (VITS), `stt_service.py` (`POST /stt`), `local-vits-az` TTS hook, `requirements-train.txt`; fixed `auto_label_gender` 1-vote bug + `QLx_QzzakVY` → `female`.
 - 2026-12-08: **Scaled YT ingest + Gemini fallback + 16 tx completed**: added `model_chain()` fallback with 503/429 cooldown + AZ orthography prompt in `gemini_service.py`; transcribed all 16 remaining segments (`DMjxvxGBoL0` 10, `aoIZABmMoBg` 5, `tBgBTnMEPLo` 1 → `unverified_gemini` ready for `Transkript Yoxla`); added playlist/channel/multi-URL batch ingestion (`expand_source_urls`, `ingest_batch`, `POST /youtube/ingest-batch`, bot `STATE_YOUTUBE` multi-link/playlist support, CLI `--sync-telegram/--prune-local/--transcribe`, `run/youtube_sources_clean_az.txt`); ingested clean female audiobook `QLx_QzzakVY` (**102/103** segments kept in TG, pruned locally).
 - 2026-12-08: **YT→training + TG sync/prune + QC/edit**: `training_service.py` now merges `verified_human` YT segments (`get_verified_training_samples()`) into manifests/prepared inputs and hydrates missing local audio on-demand from TG `storage_file_id` (cleaning `audio_cache` after job); added shared `tg_storage_service.py` + `run/sync-telegram-storage.py` (rebuilt crowd #1 `.wav`, recovered `DMjxvxGBoL0_0001.wav`, uploaded all 65 missing YT segments + 4 `<49MB` raws, pruned 144 local audio files); upgraded `youtube_ingest.py` `quick_quality_ok` with WebRTC VAD + spectral flatness speech QC + `records.csv` gender sync; added `POST /youtube/transcripts/edit` + bot `✎ Mətni Düzəlt` button.
 - 2026-12-08: **Auto-storage pipeline**: YT ingest uploads every kept segment to TG storage channel *during* the split loop (per-segment `storage_file_id`+`sha256` in provenance, incremental writes) — Gemini optional; **splitter fix**: recursive ≤20s slicing (was: cut-once-then-drop → 13-min video lost 93%, now 99.6% kept) + zero-pause audio fallback (pydub returns [] → whole file sliced); re-ingest carries over only on identical sha256 + clears stale records.csv text + **preserves `speaker_gender`** (was: wiped on re-ingest); fixed `fetch-corpus.py` download URL bug (`/file/bot<token>/path`, 404 since day 1) + provenance restore; **+Transkript Yoxla** (human-verify §8): `GET/POST /youtube/transcripts/pending|verify` + admin button, approve→`verified_human` / reject→text erased (re-transcribable); **+auto-gender**: Gemini 2-sample consensus labels `speaker_gender` per video (`/youtube/gender/autolabel|videos/gender|videos/unlabeled`, inconclusive→human asks in TX flow, `Səsi dəyiş` override), YT verified segments now **merge into readiness** (`contrib` crowd/YouTube breakdown, unlabeled-gender fills total only); **job-gate fix**: `get_training_readiness()` now auto-merges YT when called without `yt` (create-job/manifests were crowd-only → refused despite `Bəli`) + restored 7 crowd audios from TG via `run/fetch-corpus.py` (local files were gone → prepare=0 → job never inserted; sub1 has no processed_file_id → 6/7 prepared)
-- 2026-12-07: Admin **YouTube section** + Gemini (owner-approved exception §8): `POST /youtube/ingest|/youtube/transcribe|/transcribe/upload|/transcribe/file`, +`gemini_service`, +`youtube_pipeline_service`, bot `BTN_YOUTUBE` (super_admin: paste link → split → transcribe), `submissions.gemini_transcript+transcript_status` (approve=verify_human); fixed youtube_ingest 32-bit gate bug + temp-dir leak + re-ingest dedup; first full run: `tBgBTnMEPLo` 49/50 transcribed (3.6-flash → flash-lite fallback, per-segment persistence, 429 backoff)

@@ -319,11 +319,17 @@ def transcribe_video(video_id: str, limit: int | None = None, force: bool = Fals
                 # Config problem — no point continuing through the whole video
                 break
 
-        # Persist after EVERY segment: an interruption/quota wall must not lose progress
-        prov_path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Re-read provenance before writing so concurrent bulk-approve / gender edits
+        # made while Gemini is running are NEVER overwritten by stale in-memory state.
+        fresh_prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        fresh_seg = next((s for s in fresh_prov.get("segments", []) if s.get("path") == seg.get("path")), None)
+        if fresh_seg is not None:
+            for k in ("transcript", "transcript_status", "transcripted_at"):
+                if k in seg:
+                    fresh_seg[k] = seg[k]
+        prov_path.write_text(json.dumps(fresh_prov, ensure_ascii=False, indent=2), encoding="utf-8")
         _update_records_csv(text_by_path)
 
-    prov_path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
     _update_records_csv(text_by_path)
 
     # auto-label speaker gender for this video (best-effort, quota-paced)
@@ -489,6 +495,58 @@ def set_video_gender(video_id: str, gender: str) -> dict:
     return {"status": "ok", "video_id": video_id, "speaker_gender": gender, "source": "human"}
 
 
+def list_all_videos() -> list[dict]:
+    """Return every ingested video with gender, purpose, and segment/verification counts."""
+    tool = _load_ingest_tool()
+    out: list[dict] = []
+    for prov_path in sorted(
+        tool.METADATA_DIR.glob("provenance_*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ):
+        try:
+            prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        segs = [s for s in (prov.get("segments") or []) if s.get("passed_gate")]
+        if not segs:
+            continue
+        kept = len(segs)
+        transcribed = sum(1 for s in segs if (s.get("transcript") or "").strip())
+        verified = sum(1 for s in segs if s.get("transcript_status") == "verified_human")
+        seconds = round(sum(float(s.get("duration_s") or 0.0) for s in segs), 1)
+        out.append(
+            {
+                "video_id": prov.get("video_id") or prov_path.stem.replace("provenance_", ""),
+                "title": prov.get("title") or "-",
+                "speaker_gender": (prov.get("speaker_gender") or "unknown").strip().lower(),
+                "speaker_gender_source": prov.get("speaker_gender_source") or "unset",
+                "purpose": prov.get("purpose") or "stt_only",
+                "kept": kept,
+                "transcribed": transcribed,
+                "verified_human": verified,
+                "seconds": seconds,
+            }
+        )
+    return out
+
+
+def set_video_purpose(video_id: str, purpose: str) -> dict:
+    """Set training purpose for one video: purpose ∈ stt_only | tts_and_stt."""
+    purpose = (purpose or "").strip().lower()
+    if purpose not in ("stt_only", "tts_and_stt"):
+        return {"status": "failed", "error": f"unknown purpose value: {purpose}"}
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    provenance["purpose"] = purpose
+    provenance["purpose_updated_at"] = _now_iso()
+    _write_prov(prov_path, provenance)
+    logger.info("Video purpose [%s]: %s", video_id, purpose)
+    return {"status": "ok", "video_id": video_id, "purpose": purpose}
+
+
 def auto_label_gender(video_id: str | None = None) -> dict:
     """Gemini auto-labels speaker gender per video (2-sample consensus).
 
@@ -625,6 +683,28 @@ def verify_transcript(video_id: str, path: str, action: str) -> dict:
         "transcript_status": seg["transcript_status"],
     }
 
+
+def verify_video_bulk(video_id: str) -> dict:
+    """Approve all transcribed segments of a video in one shot (after human spot-check)."""
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    updates = {}
+    approved_count = 0
+    now = _now_iso()
+    for seg in provenance.get("segments", []):
+        text = (seg.get("transcript") or "").strip()
+        status = seg.get("transcript_status")
+        if seg.get("passed_gate") and text and status not in ("verified_human", "rejected_human"):
+            seg["transcript_status"] = "verified_human"
+            seg["verified_at"] = now
+            updates[seg["path"]] = text
+            approved_count += 1
+    if updates:
+        _update_records_csv(updates)
+        prov_path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "ok", "video_id": video_id, "approved_count": approved_count}
 
 def edit_transcript(video_id: str, path: str, new_text: str) -> dict:
     """Save human-edited transcript text and mark the segment verified_human."""

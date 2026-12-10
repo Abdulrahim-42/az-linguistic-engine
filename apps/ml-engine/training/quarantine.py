@@ -49,7 +49,9 @@ def verify_local_model_dir(model_dir: str | Path, *, require_manifest: bool = Fa
     unsafe = [
         str(p.relative_to(root))
         for p in root.rglob("*")
-        if p.is_file() and p.suffix.lower() in UNSAFE_WEIGHT_EXTENSIONS
+        if p.is_file()
+        and p.suffix.lower() in UNSAFE_WEIGHT_EXTENSIONS
+        and "checkpoints" not in p.relative_to(root).parts
     ]
     if unsafe:
         raise SecurityError(

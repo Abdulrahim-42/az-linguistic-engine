@@ -3,20 +3,12 @@
 # from your laptop to the Oracle Cloud VM, then bootstrap and start services.
 #
 # Usage (from repo root on your laptop):
-#   ./run/oracle/migrate-from-laptop.sh /path/to/oyna-oracle-ssh-key.pem ubuntu@82.70.208.130
+#   ./run/oracle/migrate-from-laptop.sh myserver
 set -euo pipefail
 
-KEY_PATH="${1:-oyna-oracle-ssh-key.pem}"
-HOST="${2:-ubuntu@82.70.208.130}"
+HOST="${1:-myserver}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 REMOTE_REPO="~/az-linguistic-engine"
-
-if [ ! -f "$KEY_PATH" ]; then
-  echo "ERROR: SSH key not found: $KEY_PATH"
-  echo "Usage: $0 /path/to/oyna-oracle-ssh-key.pem ubuntu@82.70.208.130"
-  exit 1
-fi
-chmod 600 "$KEY_PATH"
 
 if [ ! -f "$REPO/.env" ]; then
   echo "ERROR: $REPO/.env not found."
@@ -37,7 +29,7 @@ echo "[1/5] Dumping local PostgreSQL database ($DB_NAME)..."
 PGPASSWORD="$DB_PASS" pg_dump -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" --clean --if-exists > "$TMP_DIR/db_dump.sql"
 
 echo "[2/5] Creating remote directory and syncing project code + metadata + .env..."
-SSH_OPTS="-i $KEY_PATH -o StrictHostKeyChecking=accept-new"
+SSH_OPTS="-o StrictHostKeyChecking=accept-new"
 ssh $SSH_OPTS "$HOST" "mkdir -p $REMOTE_REPO"
 
 rsync -az --delete \
@@ -61,6 +53,6 @@ ssh $SSH_OPTS "$HOST" "PGPASSWORD='$DB_PASS' psql -h 127.0.0.1 -U '$DB_USER' -d 
 
 echo "[5/5] IMPORTANT: Stop your laptop bot (app.py) to avoid Telegram 409 Conflict!"
 echo "Then start the Oracle services with:"
-echo "  ssh -i $KEY_PATH $HOST 'sudo systemctl restart az-ml-engine az-telegram-bot && sudo systemctl start az-backup.timer'"
+echo "  ssh $HOST 'sudo systemctl restart az-ml-engine az-telegram-bot && sudo systemctl start az-backup.timer'"
 echo "And verify with:"
-echo "  ssh -i $KEY_PATH $HOST 'curl -s http://127.0.0.1:5001/dataset/analytics'"
+echo "  ssh $HOST 'curl -s http://127.0.0.1:5001/dataset/analytics'"

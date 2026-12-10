@@ -289,4 +289,18 @@ def export_parquet_splits(
     }
     stats_path = out_dir / "dataset_stats.json"
     stats_path.write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Keep only the 3 most recent az_corpus_* exports so repeated clicks don't pile up on disk
+    try:
+        exports = sorted(
+            (p for p in TRAINING_DATASETS_DIR.glob("az_corpus_*") if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for old_dir in exports[3:]:
+            import shutil
+            shutil.rmtree(old_dir, ignore_errors=True)
+    except Exception:
+        pass
+
     return {**stats, "output_dir": str(out_dir), "stats_path": str(stats_path)}

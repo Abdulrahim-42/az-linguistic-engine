@@ -41,6 +41,33 @@ GENDER_PROMPT = (
 
 _last_call_at = 0.0
 _unhealthy_until: dict[str, float] = {}
+_stats: dict = {
+    "calls": 0,
+    "ok": 0,
+    "rate_limited_429": 0,
+    "server_errors": 0,
+    "last_model": None,
+    "last_error": None,
+    "last_error_at": None,
+    "last_ok_at": None,
+}
+
+
+def get_status() -> dict:
+    """Return live Gemini API key, model chain, cooldown, and quota-counter status."""
+    now = time.time()
+    cooldowns = {
+        m: round(until - now, 1)
+        for m, until in _unhealthy_until.items()
+        if until > now
+    }
+    return {
+        "configured": is_configured(),
+        "primary_model": model_name(),
+        "healthy_models": model_chain(),
+        "cooldowns_seconds": cooldowns,
+        "stats": dict(_stats),
+    }
 
 
 def is_configured() -> bool:
@@ -139,13 +166,17 @@ def _post_with_retries(body: dict) -> dict:
         delay = 3.0
         for attempt in range(MAX_RETRIES + 1):
             _pace()
+            _stats["calls"] += 1
             try:
                 response = requests.post(
                     url, json=body, headers=headers, timeout=REQUEST_TIMEOUT
                 )
                 if response.status_code == 429:
+                    _stats["rate_limited_429"] += 1
                     retry_after = response.headers.get("retry-after")
                     last_error = f"{candidate_model}: 429 rate limited"
+                    _stats["last_error"] = last_error
+                    _stats["last_error_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                     sleep_for = float(retry_after) if retry_after and retry_after.isdigit() else delay
                     if sleep_for > 15 or attempt == MAX_RETRIES:
                         _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS
@@ -158,18 +189,30 @@ def _post_with_retries(body: dict) -> dict:
                     delay = min(delay * 2, 15)
                     continue
                 if response.status_code in (500, 502, 503, 504):
+                    _stats["server_errors"] += 1
                     last_error = f"{candidate_model}: {response.status_code} service unavailable"
+                    _stats["last_error"] = last_error
+                    _stats["last_error_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                     logger.warning("Gemini %s [%s] — cooling down and falling back", response.status_code, candidate_model)
                     _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS
                     break
                 if response.status_code == 404:
                     last_error = f"model '{candidate_model}' not found"
+                    _stats["last_error"] = last_error
+                    _stats["last_error_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                     _unhealthy_until[candidate_model] = time.time() + UNHEALTHY_COOLDOWN_SECONDS * 10
                     break
                 if response.status_code in (401, 403):
-                    return {"ok": False, "error": f"Gemini auth failed ({response.status_code}) — check GEMINI_API_KEY"}
+                    err = f"Gemini auth failed ({response.status_code}) — check GEMINI_API_KEY"
+                    _stats["last_error"] = err
+                    _stats["last_error_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    return {"ok": False, "error": err}
                 response.raise_for_status()
-                return {"ok": True, "text": _parse_text(response.json()), "model": candidate_model}
+                text = _parse_text(response.json())
+                _stats["ok"] += 1
+                _stats["last_model"] = candidate_model
+                _stats["last_ok_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                return {"ok": True, "text": text, "model": candidate_model}
             except requests.RequestException as exc:
                 last_error = f"{candidate_model}: {str(exc)[:200]}"
                 logger.warning("Gemini call failed [%s] (attempt %s): %s", candidate_model, attempt + 1, last_error)

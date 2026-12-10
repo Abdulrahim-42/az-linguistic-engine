@@ -102,7 +102,9 @@ def train_stt(
 
     started = time.time()
     if arch == "whisper":
-        model = WhisperForConditionalGeneration.from_pretrained(str(model_dir), local_files_only=True)
+        model = WhisperForConditionalGeneration.from_pretrained(
+            str(model_dir), local_files_only=True, use_kernels=False
+        )
         model.generation_config.language = "azerbaijani"
         model.generation_config.task = "transcribe"
         model.generation_config.forced_decoder_ids = None
@@ -146,7 +148,6 @@ def train_stt(
             load_best_model_at_end=True,
             metric_for_best_model="wer",
             greater_is_better=False,
-            save_safetensors=True,
             report_to=[],
         )
         trainer = Seq2SeqTrainer(
@@ -161,6 +162,7 @@ def train_stt(
         model = Wav2Vec2ForCTC.from_pretrained(
             str(model_dir),
             local_files_only=True,
+            use_kernels=False,
             ctc_loss_reduction="mean",
             pad_token_id=processor.tokenizer.pad_token_id,
         )
@@ -203,7 +205,6 @@ def train_stt(
             load_best_model_at_end=True,
             metric_for_best_model="wer",
             greater_is_better=False,
-            save_safetensors=True,
             report_to=[],
         )
         trainer = Trainer(

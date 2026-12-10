@@ -1,4 +1,5 @@
 from fastapi import FastAPI, File, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 import base64, logging, os, sys, time, traceback
 
@@ -19,7 +20,7 @@ except ImportError as e:
     TTS_AVAILABLE = False
     
 from services.analyzer_service import analyze_text
-from services import corpus_analytics_service, gemini_service, metrics_service, stt_service, youtube_pipeline_service
+from services import corpus_analytics_service, gemini_service, metrics_service, monitor_service, stt_service, youtube_pipeline_service
 from tts.frontend import prepare_for_tts
 from services.dataset_consistency_service import (
     list_missing_processed_submissions,
@@ -31,21 +32,13 @@ from services.profile_memory_service import (
     build_aggregated_reference_manifest,
     list_learned_profiles,
 )
-from services.synthesis_training_service import (
-    prepare_aggregated_synthesis_training_bundle,
-    prepare_synthesis_training_bundle,
-)
-from services.synthesis_trainer_service import inspect_synthesis_trainer_status, run_synthesis_trainer_stub
 from services.training_service import (
-    create_training_job,
     export_aggregated_gender_training_manifest,
     export_approved_dataset_manifest,
     get_training_readiness,
-    list_recent_training_jobs,
     prepare_aggregated_gender_training_inputs,
     prepare_training_inputs,
 )
-from pipeline.orchestrator import run_custom_training_pipeline
 
 class TTSReq(BaseModel):
     text: str
@@ -67,28 +60,6 @@ class ProcessingJobResult(BaseModel):
     submission_status: str | None = None
 
 
-class TrainingJobReq(BaseModel):
-    model_name: str = "az_speech_base"
-    dataset_version: str | None = None
-    requested_by: str = "system"
-
-
-class TrainingJobResult(BaseModel):
-    status: str
-    message: str | None = None
-    training_job_id: int | None = None
-    model_name: str | None = None
-    dataset_version: str | None = None
-    total_samples: int = 0
-    readiness: dict | None = None
-    manifest_path: str | None = None
-    prepared_dir: str | None = None
-    metadata_csv_path: str | None = None
-    pipeline_run_dir: str | None = None
-    training_dir: str | None = None
-    trainer_state_path: str | None = None
-
-
 class TrainingReadinessResult(BaseModel):
     ready_for_training: bool
     approved_total: int
@@ -102,25 +73,6 @@ class TrainingReadinessResult(BaseModel):
     message: str
     youtube: dict | None = None  # corpus_stats() — YouTube contribution info
     contrib: dict | None = None  # crowd vs youtube breakdown of approved_*
-
-
-class TrainingStatusJob(BaseModel):
-    id: int | None = None
-    model_name: str | None = None
-    dataset_version: str | None = None
-    status: str | None = None
-    trigger_source: str | None = None
-    requested_by: str | None = None
-    total_samples: int = 0
-    processed_samples: int = 0
-    created_at: str | None = None
-    started_at: str | None = None
-    completed_at: str | None = None
-
-
-class TrainingStatusResult(BaseModel):
-    count: int
-    jobs: list[TrainingStatusJob]
 
 
 class TrainingManifestResult(BaseModel):
@@ -181,58 +133,6 @@ class LearnedProfileItem(BaseModel):
 class LearnedProfilesResult(BaseModel):
     count: int
     profiles: list[LearnedProfileItem]
-
-
-class SynthesisTrainingBundleResult(BaseModel):
-    dataset_version: str
-    training_dir: str
-    checkpoints_dir: str
-    training_manifest_path: str
-    speaker_map_path: str
-    train_config_path: str
-    speaker_count: int
-    sample_count: int
-
-
-class SynthesisTrainerRunResult(BaseModel):
-    dataset_version: str
-    training_dir: str
-    trainer_state_path: str
-    checkpoint_state_path: str
-    trainer_registry_path: str
-    status: str
-    speaker_count: int
-    sample_count: int
-    batch_size: int
-    target_epochs: int
-    batches_per_epoch: int
-    total_planned_steps: int
-    completed_global_steps: int
-    resumed_from_checkpoint: bool
-    previous_global_step: int
-    simulated_new_steps: int
-    profile_memory_path: str | None = None
-    aggregated_engine_metrics_path: str | None = None
-
-
-class SynthesisTrainerStatusResult(BaseModel):
-    dataset_version: str
-    training_dir: str
-    status: str
-    progress_percent: float
-    current_epoch: int
-    current_batch_in_epoch: int
-    global_step: int
-    target_epochs: int
-    batches_per_epoch: int
-    sample_count: int
-    speaker_count: int
-    resumed_from_checkpoint: bool
-    latest_metrics: dict
-    trainer_state_path: str
-    checkpoint_state_path: str
-    trainer_registry_path: str
-    updated_at: str | None = None
 
 
 class AggregatedReferenceManifestResult(BaseModel):
@@ -547,6 +447,18 @@ def dataset_analytics():
     return corpus_analytics_service.summarize_corpus()
 
 
+@app.get("/api/monitor")
+def api_monitor():
+    """Live JSON monitor: server RAM/CPU/disk, Gemini quota/cooldowns, per-video progress."""
+    return monitor_service.get_system_monitor()
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard_html():
+    """Built-in auto-refreshing web dashboard for developers & admins."""
+    return HTMLResponse(content=monitor_service.render_dashboard_html())
+
+
 @app.post("/dataset/export-parquet")
 def dataset_export_parquet(req: ParquetExportReq):
     """Export deterministic Polars Parquet train/val/test splits for PyTorch training."""
@@ -570,15 +482,6 @@ def process_next(submission_id: int | None = None):
     return process_next_job(submission_id=submission_id)
 
 
-@app.post("/training/create-job", response_model=TrainingJobResult)
-def create_training(req: TrainingJobReq):
-    return create_training_job(
-        model_name=req.model_name,
-        dataset_version=req.dataset_version,
-        requested_by=req.requested_by,
-    )
-
-
 @app.get("/training/readiness", response_model=TrainingReadinessResult)
 def training_readiness():
     yt = None
@@ -590,11 +493,6 @@ def training_readiness():
     result = get_training_readiness(yt=yt)
     result["youtube"] = yt
     return result
-
-
-@app.get("/training/status", response_model=TrainingStatusResult)
-def training_status(limit: int = 5):
-    return list_recent_training_jobs(limit=limit)
 
 
 @app.post("/training/export-manifest", response_model=TrainingManifestResult)
@@ -675,53 +573,7 @@ def dataset_repair_missing_processed(gender: str | None = None):
     return repair_missing_processed_submissions(gender=gender)
 
 
-@app.post("/synthesis/training/prepare", response_model=SynthesisTrainingBundleResult)
-def synthesis_training_prepare(
-    dataset_version: str | None = None,
-    run_summary_path: str | None = None,
-):
-    return prepare_synthesis_training_bundle(
-        dataset_version=dataset_version,
-        run_summary_path=run_summary_path,
-    )
-
-
-@app.post("/synthesis/training/prepare-aggregated/{gender}", response_model=SynthesisTrainingBundleResult)
-def synthesis_training_prepare_aggregated(
-    gender: str,
-    dataset_version: str | None = None,
-):
-    return prepare_aggregated_synthesis_training_bundle(
-        gender=gender,
-        dataset_version=dataset_version,
-    )
-
-
-@app.post("/synthesis/trainer/run", response_model=SynthesisTrainerRunResult)
-def synthesis_trainer_run(
-    dataset_version: str | None = None,
-    run_summary_path: str | None = None,
-    training_dir: str | None = None,
-):
-    return run_synthesis_trainer_stub(
-        dataset_version=dataset_version,
-        run_summary_path=run_summary_path,
-        training_dir=training_dir,
-    )
-
-
-@app.get("/synthesis/trainer/status", response_model=SynthesisTrainerStatusResult)
-def synthesis_trainer_status(
-    dataset_version: str | None = None,
-    training_dir: str | None = None,
-):
-    return inspect_synthesis_trainer_status(
-        dataset_version=dataset_version,
-        training_dir=training_dir,
-    )
-
-
-# --- YouTube + Gemini endpoints (owner-approved exception: sovereignty §8) ---
+# --- YouTube + Gemini endpoints ---
 
 @app.post("/youtube/ingest", response_model=YoutubeIngestResult)
 def youtube_ingest(req: YoutubeIngestReq):
@@ -803,6 +655,20 @@ def youtube_transcript_edit(req: TranscriptEditReq):
         return TranscriptVerifyResult(status="failed", error=str(exc)[:500])
 
 
+class TranscriptBulkVerifyReq(BaseModel):
+    video_id: str
+
+
+@app.post("/youtube/transcripts/verify-video")
+def youtube_transcript_verify_video(req: TranscriptBulkVerifyReq):
+    """Bulk-approve all transcribed segments for one video_id."""
+    try:
+        return youtube_pipeline_service.verify_video_bulk(req.video_id)
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "error": str(exc)[:500]}
+
+
 class GenderAutoReq(BaseModel):
     video_id: str | None = None  # None = all unlabeled videos
 
@@ -866,6 +732,31 @@ def youtube_videos_unlabeled():
     except Exception as exc:
         traceback.print_exc()
         return UnlabeledVideosResult(status="failed", error=str(exc)[:500])
+
+
+class PurposeSetReq(BaseModel):
+    video_id: str
+    purpose: str  # stt_only | tts_and_stt
+
+
+@app.get("/youtube/videos")
+def youtube_videos_all():
+    """List all ingested YouTube videos with gender, purpose, and progress."""
+    try:
+        return {"status": "ok", "videos": youtube_pipeline_service.list_all_videos()}
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "videos": [], "error": str(exc)[:500]}
+
+
+@app.post("/youtube/videos/purpose")
+def youtube_video_purpose(req: PurposeSetReq):
+    """Set video training purpose (stt_only vs tts_and_stt)."""
+    try:
+        return youtube_pipeline_service.set_video_purpose(req.video_id, req.purpose)
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "error": str(exc)[:500]}
 
 
 @app.post("/transcribe/file", response_model=TranscribeResult)

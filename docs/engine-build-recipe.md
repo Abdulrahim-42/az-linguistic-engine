@@ -1,83 +1,66 @@
-# Engine Build Recipe — Sovereign Azerbaijani STT + TTS
+# Engine Build Recipe — AzLingo 1.0 (Azerbaijani STT + TTS)
 
-> Ordered plan. Follow steps in sequence. Every AI must give advice that fits the current step only.
-> Baseline verified 2026-12-06: code ✅ (6.9k LOC, 22 endpoints), prompts 155, **audio 0**, GPU 0, server 0.
+> Practical roadmap from data collection to trained AzLingo 1.0 PyTorch weights.
+> Runtime server: 24/7 Oracle VM (`myserver`) runs collection + Telegram storage + Polars export (`CPU`, 1 GB RAM + 2 GB swap). GPU training runs on Google Colab.
 
 ---
 
-## 1. Target (what "as good as Meta/Google/OpenAI" means)
+## 1. Targets (AzLingo 1.0 Production KPIs)
 
-| KPI | Target | Source |
+| KPI | Target | Notes |
 |---|---|---|
-| TTS naturalness | MOS ≥ 4.0 / 5 (blind human panel) | gov report §2 |
-| TTS speed | RTF < 0.2 on 1 GPU | §2 |
-| TTS voices | 1 aggregated male + 1 aggregated female | own product rule |
-| STT read speech | WER < 8% | §2 |
-| STT phone/spontaneous | WER < 20% | §2 |
-| Sovereignty | own weights, no foreign API in production | §1 + sovereignty-position.md |
+| TTS naturalness | MOS ≥ 4.0 / 5 (listening test) | Target for `local-vits-az` |
+| TTS speed | RTF < 0.2 on CPU/GPU | FastAPI `POST /tts` |
+| TTS voices | Clean male & female voices | Replace Edge-TTS fallback |
+| STT read speech | WER < 8% | Target for fine-tuned Whisper |
+| STT spontaneous speech | WER < 20% | Everyday / YouTube speech |
+| Ownership | Own fine-tuned PyTorch weights | No paid external speech API in production |
 
-**Reference models (what "modern" means — we copy the SCIENCE, not the weights):**
+**Model Architectures:**
 
-| Class | State of the art | Architecture we adopt (published, free) |
+| Track | Base Seed (Colab GPU) | Custom Layer |
 |---|---|---|
-| TTS | Meta MMS-TTS, Google, OpenAI TTS | **VITS / VITS2** end-to-end (flow + GAN + duration) |
-| TTS frontend | all labs | text normalizer + G2P + stress (pure code) |
-| STT | Meta MMS-ASR, OpenAI Whisper, Google USM | **Whisper-class encoder-decoder OR Conformer/wav2vec2** |
-| Difference vs big labs | they have 1000s of hours + 64 GPUs | we have our own corpus + 1 GPU + focused language = **viable for 1 language** |
+| **TTS** | `facebook/mms-tts-azj` (`finetune-hf-vits`, VITS architecture) | `tts/frontend.py` normalizer + `nlp/` G2P + fine-tuned acoustic/vocoder weights |
+| **STT** | `openai/whisper-small` (or `facebook/wav2vec2-xls-r-300m`) | `training/train_stt.py` fine-tuned on verified AzLingo Parquet splits |
 
-## 2. Ingredients check (updated at every stage)
+---
+
+## 2. Current Build Status
 
 ```
-code (bot + engine + pipeline) .... ✅
-linguistic prompts ................ ✅ 155 → need 500+
-clean speech corpus ............... ❌ 0  ← CRITICAL PATH
-GPU (sovereign: own card / lab) ... ❌ needed at S3/T2
-evaluation panel (5+ natives) .... ❌ classmates count
+Bot + FastAPI + Postgres + Telegram Storage ... ✅ Live on Oracle VM
+AZ Text Normalizer + Phoneme Frontend ......... ✅ tts/frontend.py + nlp/
+Polars Parquet Dataset Exporter ............... ✅ POST /dataset/export-parquet + Telegram button
+Prometheus Metrics (/metrics) ................. ✅ CPU, RAM, RTF, corpus gauges
+Verified Speech Corpus ........................ 🔶 Growing (target: 2–5h+ per track)
+Colab GPU Training (Whisper STT + VITS TTS) ... ⬜ Ready to run: run/colab_train_azlingo.ipynb
 ```
 
-## 3. TTS stages (order is mandatory)
+---
 
-| Stage | Action | Gate to pass before next |
+## 3. Step-by-Step Build Sequence
+
+| Stage | Action | Gate / Output |
 |---|---|---|
-| **S0 NOW** | Linguistic frontend: `tts/frontend.py` — text normalizer (numbers, dates, AZN, ə ğ ı ö ü ç ş restore) + extend `nlp/phoneme.py` G2P + stress rules. **Pure code, laptop, 100% ours** | normalizer handles 155 prompts without error |
-| **S1 NOW** | Restart collection: recover old voice notes (Telegram export) or re-collect from 0. Expand prompts 155 → 500 covering everyday + numbers + legal + names | 100 approved (≥50 male, ≥50 female) |
-| **S2** | Data QC pipeline: silence trim, SNR ≥ 20 dB, transcript verify, dedup — add to `processing_service` | QC passes ≥ 90% of new samples |
-| **S3** | **Acquire sovereign GPU** (own card ≈ RTX 3060/4090 class, or offline lab machine). Train **VITS from scratch (Door A)** on own corpus. Target entry: **10–20 h per voice** | model synthesizes intelligible AZ sentences |
-| **S4** | Blind MOS panel (5+ native speakers, A/B vs Edge baseline) + round-trip intelligibility | MOS ≥ 4.0 → promote to `final-` engines, Edge removed |
+| **S0 ✅** | AZ Frontend: `tts/frontend.py` (numbers, AZN, dates, ordinals, time) + `nlp/` vowel/case fixes | 155/155 prompts normalized cleanly |
+| **S1 ✅** | 24/7 Collection + YouTube ingest + Telegram channel storage (`-1005832912899`) + human verification (`Transkript Yoxla`) | Continuous clean audio + verified transcripts |
+| **S2 🔶** | Scale verified corpus: target **2–5 hours** verified STT pairs and **1–3 hours** clean single-speaker TTS (`tts_and_stt`) per voice; click `Colab Dataset Export` in Telegram | `train.parquet` / `val.parquet` / `test.parquet` exported |
+| **S3 ⬜** | Open `run/colab_train_azlingo.ipynb` in Google Colab (T4/L4/A100 GPU) → hydrate audio from Telegram → fine-tune **Whisper STT** + **VITS TTS (`mms-tts-azj`)** | Saved weights in `artifacts/models/{stt,tts}/`, WER & audio check pass |
+| **S4 ⬜** | Deploy AzLingo 1.0 weights back to server (`POST /stt` + `local-vits-az` in `tts/synthesize.py`), monitor RTF/RAM via `/metrics` | Live AzLingo 1.0 STT + TTS serving real users |
 
-Seed alternative (Door B, ONLY if data < 10 h and time pressure): quarantined `mms-tts-azj` fine-tune — must pass quarantine gate (`sovereignty-position.md` §6). **Door A remains the end goal.**
+---
 
-## 4. STT stages
+## 4. What We Explicitly Avoid
 
-| Stage | Action | Gate |
-|---|---|---|
-| **T1 from S1** | Every collected pair = future STT training row. **Auto-transcribe tool** for new data: quarantined Whisper → human verify → store as `text` ground truth (cheap labeling) | transcript verified for ≥ 500 pairs |
-| **T2 (after S3 GPU)** | **Whisper-small fine-tune on own pairs** (modern standard for low-resource — same method Google/Meta use at scale). Quarantined weights + own data. Optional later: wav2vec2 self-supervised on ALL unlabeled collected audio (report §9 route) | WER < 20% on own test set (then < 8% read) |
-| **T3** | Streaming wrapper + VAD (webrtcvad already installed) + AZ text normalizer inverse (numbers, dates) | live dictation demo works |
+- ❌ Fake training jobs or simulated metrics (removed from the codebase)
+- ❌ Heavy PyTorch/CUDA downloads inside the 1 GB RAM Oracle VM (keep runtime lean; train on Colab GPU)
+- ❌ Training TTS on noisy multi-speaker clips (`stt_only` stays for STT; `tts_and_stt` single-narrator clean speech goes to TTS)
+- ❌ Committing `.env` secrets, bot tokens, or personal user audio to git
 
-## 5. What we explicitly do NOT do
+---
 
-- ❌ Train from random zero on day 1 with <10 h data (waste — model can't learn a language)
-- ❌ Use hosted APIs (OpenAI/Google/Azure/Edge) anywhere in production
-- ❌ Colab/cloud training (corpus leaves sovereign perimeter)
-- ❌ LLM work — that's the government's separate track (report §7), not this repo
-- ❌ Fake metrics (stub stays labeled `stub/`)
+## 5. Definition of AzLingo 1.0 Release
 
-## 6. Realistic timeline (1 person + helpers, no server)
-
-```
-Month 1        S0 + S1 + T1   → collect 100, frontend code, prompts 500
-Month 2-3      S2 + GPU buy   → QC pipeline, 500-1000 samples
-Month 3-5      S3 TTS train   → first OWN weights (v0) at 10-20h/voice
-Month 5-6      S4 MOS + T2    → STT fine-tune, MOS gate, first sovereign release
-```
-
-Timeline stretches if collection slows — **data, not code, is the critical path.**
-
-## 7. Definition of done (v1 sovereign release)
-
-1. `mms/whisper/edge` NOT in runtime — engines = own TTS + own STT
-2. Both gender voices live in Telegram bot, RTF < 0.2
-3. STT endpoint `POST /stt` returns AZ text, WER documented
-4. MOS report + WER report filed in `docs/`
-5. Model card: weights hash, training data version, consent record (report §13 registry)
+1. Fine-tuned Whisper STT checkpoint live behind `POST /stt` with measured test WER
+2. Fine-tuned VITS TTS checkpoint(s) (`local-vits-az`) serving `POST /tts` without relying on Edge-TTS
+3. Public documentation (`docs/colab-training-guide.md`, `README.md`) & open codebase cleanly separated from `.env` secrets

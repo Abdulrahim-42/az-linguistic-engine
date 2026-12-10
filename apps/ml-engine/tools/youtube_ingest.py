@@ -69,16 +69,78 @@ def next_record_id():
     return max(ids) + 1 if ids else 1
 
 
+def _detect_js_runtimes() -> dict:
+    """Detect deno/node binaries (even outside systemd default PATH) for yt-dlp EJS."""
+    runtimes: dict = {}
+    deno_candidates = [
+        shutil.which("deno"),
+        str(Path.home() / ".deno" / "bin" / "deno"),
+        str(Path.home() / ".local" / "bin" / "deno"),
+        "/usr/local/bin/deno",
+    ]
+    for c in deno_candidates:
+        if c and Path(c).is_file():
+            runtimes["deno"] = {"path": str(c)}
+            break
+
+    node_candidates = [
+        shutil.which("node"),
+        shutil.which("nodejs"),
+        "/usr/bin/node",
+        "/usr/bin/nodejs",
+        "/usr/local/bin/node",
+    ]
+    for c in node_candidates:
+        if c and Path(c).is_file():
+            runtimes["node"] = {"path": str(c)}
+            break
+
+    return runtimes
+
+
+def _ytdlp_base_opts() -> dict:
+    """Return shared yt-dlp options: cookies, JS runtime (deno/node), EJS, proxy."""
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "remote_components": ["ejs:github"],
+    }
+    js_runtimes = _detect_js_runtimes()
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
+
+    if not shutil.which("ffmpeg"):
+        local_ffmpeg = Path.home() / ".local" / "bin" / "ffmpeg"
+        if local_ffmpeg.is_file():
+            opts["ffmpeg_location"] = str(local_ffmpeg.parent)
+
+    cookie_env = (os.environ.get("YOUTUBE_COOKIES_FILE") or "").strip()
+    candidates = []
+    if cookie_env:
+        p = Path(cookie_env).expanduser()
+        candidates.append(p if p.is_absolute() else (REPO_ROOT / p))
+    candidates.append(REPO_ROOT / "youtube_cookies.txt")
+
+    for candidate in candidates:
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            opts["cookiefile"] = str(candidate)
+            break
+
+    proxy = (os.environ.get("YOUTUBE_PROXY") or "").strip()
+    if proxy:
+        opts["proxy"] = proxy
+    return opts
+
+
 def expand_source_urls(source: str, max_videos: int = 20, max_duration_seconds: int = 3600) -> list[str]:
     """Expand a single video, playlist, or channel URL into concrete video URLs."""
     import yt_dlp
 
     opts = {
+        **_ytdlp_base_opts(),
         "extract_flat": "in_playlist",
         "noplaylist": False,
         "playlistend": max_videos * 3,
-        "quiet": True,
-        "no_warnings": True,
         "ignoreerrors": True,
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
@@ -114,25 +176,34 @@ def download_youtube(url: str, workdir: Path) -> tuple[Path, dict]:
     import yt_dlp
 
     opts = {
-        "format": "bestaudio/best",
+        **_ytdlp_base_opts(),
+        "format": "bestaudio/best/140/251/234/bestvideo+bestaudio",
         "outtmpl": str(workdir / "source.%(ext)s"),
         "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
         "writeinfojson": False,
+        "writesubtitles": True,
+        "writeautomaticsub": False,
+        "subtitleslangs": ["az"],
+        "subtitlesformat": "vtt/srt",
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
 
-    candidates = sorted(workdir.glob("source.*"))
+    sub_exts = {".vtt", ".srt", ".ass", ".lrc", ".json"}
+    candidates = sorted(
+        p for p in workdir.glob("source.*")
+        if p.suffix.lower() not in sub_exts
+    )
     if not candidates:
         raise RuntimeError("yt-dlp downloaded nothing")
     audio_path = candidates[0]
+    sub_files = sorted(p for p in workdir.glob("source*.vtt")) + sorted(p for p in workdir.glob("source*.srt"))
     meta = {
         "video_id": info.get("id", "unknown"),
         "title": info.get("title", "unknown"),
         "channel": info.get("uploader") or info.get("channel") or "unknown",
         "duration_seconds": info.get("duration"),
+        "subtitle_path": str(sub_files[0]) if sub_files else None,
     }
     return audio_path, meta
 
@@ -364,16 +435,38 @@ def ingest(
     raw_dir.mkdir(parents=True, exist_ok=True)
     proc_dir.mkdir(parents=True, exist_ok=True)
 
-    # raw = untouched original + checksum
+    # raw = untouched original + checksum (stream copy, never load full file into RAM)
     raw_path = raw_dir / f"original{audio_path.suffix}"
-    raw_path.write_bytes(audio_path.read_bytes())
+    shutil.copy2(audio_path, raw_path)
     digest = sha256_of(raw_path)
     # downloaded copy is safe in raw/ now — free the temp workspace (was leaking ~64MB/run)
     shutil.rmtree(workdir, ignore_errors=True)
 
-    audio = load_and_clean(raw_path)
-    all_segments = split_segments(audio)
-    segments = all_segments[:max_segments] if max_segments and max_segments > 0 else all_segments
+    def _iter_streamed_segments():
+        """Split raw_path via streaming ffmpeg into 5-min 22kHz mono chunks (~13MB each)
+        so 1GB-RAM servers never OOM-kill on 1-3h videos."""
+        import subprocess
+        from pydub import AudioSegment
+
+        ffmpeg_bin = shutil.which("ffmpeg") or str(Path.home() / ".local" / "bin" / "ffmpeg")
+        chunk_dir = Path(tempfile.mkdtemp(prefix="yt_chunks_"))
+        try:
+            cmd = [
+                ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(raw_path), "-vn",
+                "-ar", str(TARGET_RATE), "-ac", "1",
+                "-f", "segment", "-segment_time", "300",
+                "-c:a", "pcm_s16le",
+                str(chunk_dir / "chunk_%04d.wav"),
+            ]
+            subprocess.run(cmd, check=True)
+            for chunk_path in sorted(chunk_dir.glob("chunk_*.wav")):
+                chunk_audio = AudioSegment.from_wav(str(chunk_path))
+                for seg in split_segments(chunk_audio):
+                    yield seg
+                chunk_path.unlink(missing_ok=True)
+        finally:
+            shutil.rmtree(chunk_dir, ignore_errors=True)
 
     rows = []
     segment_log = []
@@ -391,7 +484,9 @@ def ingest(
             prev = {}
     already = _existing_processed_paths()
     overwritten_changed: set[str] = set()
-    for idx, seg in enumerate(segments, 1):
+    for idx, seg in enumerate(_iter_streamed_segments(), 1):
+        if max_segments and max_segments > 0 and idx > max_segments:
+            break
         ok, metrics = quick_quality_ok(seg)
         seg_path = proc_dir / f"yt_{meta['video_id']}_{idx:04d}.wav"
         entry = {"path": str(seg_path), "duration_s": round(len(seg) / 1000.0, 2), "passed_gate": ok, **metrics}

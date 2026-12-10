@@ -28,7 +28,7 @@ fi
 sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
 
 # --- DB dump (holds submissions + Telegram file_ids) ---
-DB_DUMP="$DEST/azlingo-db-$STAMP.sql"
+DB_DUMP="$DEST/azlingo-db-$STAMP.sql.gz"
 _env_val() {
   grep -E "^$1=" "$REPO/.env" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true
 }
@@ -38,9 +38,15 @@ DB_NAME="$(_env_val DB_NAME)"
 DB_USER="${DB_USER:-az_speech}"
 DB_NAME="${DB_NAME:-az_speech_ml}"
 if command -v pg_dump >/dev/null 2>&1 && [ -n "$DB_PW" ]; then
-  PGPASSWORD="$DB_PW" pg_dump -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" > "$DB_DUMP" 2>/dev/null \
-    || { rm -f "$DB_DUMP"; DB_DUMP=""; }
+  if PGPASSWORD="$DB_PW" pg_dump -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" | gzip -9 > "$DB_DUMP"; then
+    echo "DB dump     : $DB_DUMP ($(du -h "$DB_DUMP" | cut -f1))"
+  else
+    echo "WARNING: pg_dump failed for $DB_NAME (user=$DB_USER)" >&2
+    rm -f "$DB_DUMP"
+    DB_DUMP=""
+  fi
 else
+  echo "WARNING: pg_dump skipped (missing pg_dump or DB_PASSWORD in .env)" >&2
   DB_DUMP=""
 fi
 

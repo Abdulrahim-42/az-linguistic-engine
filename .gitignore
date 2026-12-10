@@ -16,6 +16,8 @@ __pycache__/
 # Environment files (secrets)
 .env
 .env.local
+youtube_cookies.txt
+*cookies*.txt
 
 # OS files
 .DS_Store

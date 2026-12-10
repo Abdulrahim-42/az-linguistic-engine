@@ -112,6 +112,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(i18n.t(session, "admin_revoked"))
             return
         session["admin_role"] = current_admin_user.get("role", session.get("admin_role", "admin"))
+        session["admin_expires_at"] = admin_access_module.admin_auth_service.admin_session_expires_at()
     logger.info("Text received from chat_id=%s mode=%s text=%s", chat_id, session["mode"], text)
 
     selected_lang = i18n.language_from_text(text)

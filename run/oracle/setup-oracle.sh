@@ -30,7 +30,13 @@ fi
 
 echo "[1/6] Installing system packages (Python 3.12, PostgreSQL, ffmpeg, build tools)..."
 sudo apt-get update -y
-sudo apt-get install -y python3.12 python3.12-venv python3.12-dev build-essential postgresql ffmpeg git ufw
+sudo apt-get install -y software-properties-common postgresql ffmpeg git ufw build-essential
+if ! apt-cache show python3.12 >/dev/null 2>&1; then
+  echo "Adding deadsnakes PPA for Python 3.12 on Ubuntu 22.04..."
+  sudo add-apt-repository -y ppa:deadsnakes/ppa
+  sudo apt-get update -y
+fi
+sudo apt-get install -y python3.12 python3.12-venv python3.12-dev
 
 echo "[2/6] Setting up Python 3.12 virtualenvs..."
 cd "$REPO/apps/ml-engine"
@@ -72,11 +78,23 @@ else
   echo "Database tables already present — skipping base schema."
 fi
 
-echo "[4/6] Securing firewall (SSH only; ML Engine & Postgres stay 127.0.0.1-only)..."
-sudo ufw allow OpenSSH >/dev/null 2>&1 || sudo ufw allow 22/tcp >/dev/null 2>&1 || true
+echo "[4/6] Securing firewall (SSH rate-limited only; ML Engine & Postgres stay 127.0.0.1-only)..."
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw limit 22/tcp >/dev/null 2>&1 || sudo ufw allow 22/tcp >/dev/null 2>&1 || true
 sudo ufw --force enable
 
-echo "[5/6] Installing systemd units (az-ml-engine, az-telegram-bot, daily az-backup.timer)..."
+echo "[5/6] Configuring bounded journald logs and systemd units..."
+sudo mkdir -p /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/azlingo.conf >/dev/null <<EOF
+[Journal]
+Storage=persistent
+Compress=yes
+SystemMaxUse=500M
+MaxRetentionSec=14day
+EOF
+sudo systemctl restart systemd-journald || true
+
 sudo tee /etc/systemd/system/az-ml-engine.service >/dev/null <<EOF
 [Unit]
 Description=AzLingoBot ML Engine (FastAPI 127.0.0.1:5001)
@@ -87,6 +105,7 @@ Wants=network-online.target
 Type=simple
 User=$APP_USER
 WorkingDirectory=$REPO/apps/ml-engine
+SyslogIdentifier=az-ml-engine
 Environment=PYTHONUNBUFFERED=1
 Environment=TELEGRAM_PRUNE_LOCAL=1
 ExecStart=$REPO/apps/ml-engine/.venv312/bin/python -m uvicorn api.server:app --host 127.0.0.1 --port 5001
@@ -107,6 +126,7 @@ Wants=network-online.target az-ml-engine.service
 Type=simple
 User=$APP_USER
 WorkingDirectory=$REPO/apps/telegram-bot
+SyslogIdentifier=az-telegram-bot
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$REPO/apps/telegram-bot/.venv312/bin/python app.py
 Restart=always
@@ -125,6 +145,7 @@ After=network-online.target postgresql.service
 Type=oneshot
 User=$APP_USER
 WorkingDirectory=$REPO
+SyslogIdentifier=az-backup
 Environment=KEEP_LOCAL=0
 ExecStart=/usr/bin/bash $REPO/run/backup.sh
 EOF
@@ -135,6 +156,7 @@ Description=Daily AzLingoBot Backup to Telegram Channel
 
 [Timer]
 OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=120
 Persistent=true
 
 [Install]

@@ -21,7 +21,7 @@ SUPER_ADMIN_TELEGRAM_IDS = {
     if value.strip().isdigit()
 }
 ADMIN_RESET_KEY = os.getenv("ADMIN_RESET_KEY", "")
-ADMIN_SESSION_MINUTES = int(os.getenv("ADMIN_SESSION_MINUTES", "15"))
+ADMIN_SESSION_MINUTES = int(os.getenv("ADMIN_SESSION_MINUTES", "1440"))
 
 DEFAULT_DATASET_DIR = os.path.join(PROJECT_ROOT, "data", "telegram-collector-dataset")
 DATASET_DIR = os.path.abspath(os.getenv("DATA_STORAGE_PATH", DEFAULT_DATASET_DIR))

@@ -40,57 +40,35 @@ def fetch_training_readiness():
         return None
 
 
-def create_training_job(model_name="az_speech_base", requested_by="telegram_admin"):
+def fetch_system_monitor():
     try:
+        response = requests.get(f"{ML_ENGINE_URL}/api/monitor", timeout=15)
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.warning("Could not fetch system monitor: %s", exc)
+        return None
+
+
+def export_colab_parquet(purpose_filter=None, dataset_version=None, val_ratio=0.1, test_ratio=0.1):
+    try:
+        body = {
+            "dataset_version": dataset_version,
+            "purpose_filter": purpose_filter,
+            "val_ratio": val_ratio,
+            "test_ratio": test_ratio,
+        }
         response = requests.post(
-            f"{ML_ENGINE_URL}/training/create-job",
-            json={
-                "model_name": model_name,
-                "requested_by": requested_by,
-            },
-            timeout=900,
+            f"{ML_ENGINE_URL}/dataset/export-parquet",
+            json=body,
+            timeout=120,
         )
         response.raise_for_status()
         payload = response.json()
-        logger.info("Created training job: %s", payload)
+        logger.info("Exported Colab Parquet splits: %s", payload)
         return payload
     except Exception as exc:
-        logger.warning("Could not create training job: %s", exc)
-        return None
-
-
-def fetch_training_status(limit=5):
-    try:
-        response = requests.get(
-            f"{ML_ENGINE_URL}/training/status",
-            params={"limit": limit},
-            timeout=30,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        logger.info("Fetched training status: %s", payload)
-        return payload
-    except Exception as exc:
-        logger.warning("Could not fetch training status: %s", exc)
-        return None
-
-
-def fetch_synthesis_trainer_status(dataset_version=None, training_dir=None):
-    try:
-        response = requests.get(
-            f"{ML_ENGINE_URL}/synthesis/trainer/status",
-            params={
-                "dataset_version": dataset_version,
-                "training_dir": training_dir,
-            },
-            timeout=30,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        logger.info("Fetched synthesis trainer status: %s", payload)
-        return payload
-    except Exception as exc:
-        logger.warning("Could not fetch synthesis trainer status: %s", exc)
+        logger.warning("Could not export Colab Parquet splits: %s", exc)
         return None
 
 
@@ -145,104 +123,62 @@ def build_training_readiness_text(payload):
     return "\n".join(lines)
 
 
-def build_training_job_text(payload):
+def build_system_monitor_text(payload):
     if payload is None:
-        return "Training job yaradılarkən ML engine ilə əlaqə qurulmadı."
+        return "System Monitor məlumatı alınmadı. ML engine-i yoxlayın."
 
-    status = payload.get("status")
-    readiness = payload.get("readiness") or {}
+    sys_info = payload.get("system") or {}
+    gem = payload.get("gemini") or {}
+    gstats = gem.get("stats") or {}
+    tot = payload.get("youtube_totals") or {}
+    cooldowns = gem.get("cooldowns_seconds") or {}
+    videos = payload.get("videos") or []
 
-    if status == "queued":
-        return (
-            "Training job uğurla yaradıldı.\n\n"
-            f"Job ID: {payload.get('training_job_id')}\n"
-            f"Model: {payload.get('model_name')}\n"
-            f"Dataset version: {payload.get('dataset_version')}\n"
-            f"Approved samples: {payload.get('total_samples', 0)}"
-        )
-
-    if status == "completed":
-        return (
-            "Training job uğurla yaradıldı və icra olundu.\n\n"
-            f"Job ID: {payload.get('training_job_id')}\n"
-            f"Model: {payload.get('model_name')}\n"
-            f"Dataset version: {payload.get('dataset_version')}\n"
-            f"Approved samples: {payload.get('total_samples', 0)}\n"
-            f"Run dir: {payload.get('pipeline_run_dir') or '-'}\n"
-            f"Training dir: {payload.get('training_dir') or '-'}\n\n"
-            "⚠️ Qeyd: bu SIMULYASIYADIR (stub) — real öyrənmə yoxdur, "
-            "loss/metrik saxtadır. Real training = S3 mərhələsi (GPU, aylar 3–5)."
-        )
-
-    if status == "blocked":
-        return (
-            "Training job yaradılmadı.\n\n"
-            f"Səbəb: {payload.get('message', '-')}\n"
-            f"Approved total: {readiness.get('approved_total', 0)}\n"
-            f"Approved kişi: {readiness.get('approved_male', 0)}\n"
-            f"Approved qadın: {readiness.get('approved_female', 0)}"
-        )
-
-    if status == "idle":
-        return "Training job yaradılmadı. Hələ approved nümunə yoxdur."
-
-    if status == "failed":
-        return (
-            "Training job yaradıldı, amma icra zamanı xəta oldu.\n\n"
-            f"Job ID: {payload.get('training_job_id')}\n"
-            f"Səbəb: {payload.get('message', '-')}"
-        )
-
-    return f"Training cavabi: {status}"
-
-
-def build_training_status_text(payload):
-    if payload is None:
-        return "Training status hazırda alınmadı. ML engine-i yoxlayın."
-
-    jobs = payload.get("jobs") or []
-    if not jobs:
-        return "Hələ training job yoxdur."
-
-    lines = ["Training Status\n"]
-    for job in jobs:
+    cd_str = ", ".join(f"{m} ({s}s)" for m, s in cooldowns.items()) if cooldowns else "yoxdur"
+    lines = [
+        "AzLingo 1.0 — System Monitor\n",
+        f"Server RAM: {sys_info.get('ram_used_mb', 0)}/{sys_info.get('ram_total_mb', 0)} MB ({sys_info.get('ram_percent', 0)}%)",
+        f"Swap: {sys_info.get('swap_used_mb', 0)}/{sys_info.get('swap_total_mb', 0)} MB | Disk boş: {sys_info.get('disk_free_gb', 0)} GB",
+        "",
+        "Gemini API:",
+        f"• Model: {gstats.get('last_model') or gem.get('primary_model', '-')}",
+        f"• Uğurlu: {gstats.get('ok', 0)} | 429 Limit: {gstats.get('rate_limited_429', 0)} | Xəta: {gstats.get('server_errors', 0)}",
+        f"• Cooldown: {cd_str}",
+        f"• Son xəta: {gstats.get('last_error') or 'yoxdur'}",
+        "",
+        f"YouTube Korpus ({tot.get('minutes', 0)} dəq | {tot.get('transcribed', 0)}/{tot.get('kept_segments', 0)} TX | {tot.get('verified_human', 0)} təsdiqli):",
+    ]
+    for v in videos[:8]:
         lines.append(
-            (
-                f"Job #{job.get('id')}\n"
-                f"Model: {job.get('model_name')}\n"
-                f"Status: {job.get('status')}\n"
-                f"Dataset: {job.get('dataset_version')}\n"
-                f"Samples: {job.get('processed_samples', 0)}/{job.get('total_samples', 0)}\n"
-                f"Requested by: {job.get('requested_by') or '-'}\n"
-                f"Created: {job.get('created_at') or '-'}"
-            )
+            f"• {v.get('video_id')} [{v.get('speaker_gender')}]: "
+            f"TX {v.get('transcribed')}/{v.get('kept')}, Təsdiq {v.get('verified_human')}"
         )
-        lines.append("")
-
-    return "\n".join(lines).strip()
+    return "\n".join(lines)
 
 
-def build_synthesis_trainer_status_text(payload):
+def build_colab_export_text(payload):
     if payload is None:
-        return "Synthesis trainer status hazırda alınmadı. ML engine-i yoxlayın."
+        return "Colab Parquet export alınmadı. ML engine-i yoxlayın."
 
-    latest_metrics = payload.get("latest_metrics") or {}
+    if int(payload.get("total_samples") or 0) <= 0:
+        return "Hələ verified nümunə yoxdur — əvvəl `Transkript Yoxla` ilə seqmentləri təsdiqləyin."
+
+    splits = payload.get("splits") or {}
+    train_info = splits.get("train") or {}
+    val_info = splits.get("val") or {}
+    test_info = splits.get("test") or {}
+    total_sec = float(payload.get("total_seconds") or 0.0)
+
     return (
-        "Synthesis Trainer Status\n\n"
-        f"Dataset version: {payload.get('dataset_version')}\n"
-        f"Status: {payload.get('status')}\n"
-        f"Progress: {payload.get('progress_percent', 0.0)}%\n"
-        f"Epoch: {payload.get('current_epoch', 0)}/{payload.get('target_epochs', 0)}\n"
-        f"Batch: {payload.get('current_batch_in_epoch', 0)}/{payload.get('batches_per_epoch', 0)}\n"
-        f"Global step: {payload.get('global_step', 0)}\n"
-        f"Samples: {payload.get('sample_count', 0)}\n"
-        f"Speakers: {payload.get('speaker_count', 0)}\n"
-        f"Resume: {'Bəli' if payload.get('resumed_from_checkpoint') else 'Xeyr'}\n"
-        f"Loss: {latest_metrics.get('loss', '-')}\n"
-        f"Speaker consistency: {latest_metrics.get('speaker_consistency_score', '-')}\n"
-        f"Pronunciation: {latest_metrics.get('pronunciation_score', '-')}\n"
-        f"Prosody: {latest_metrics.get('prosody_alignment_score', '-')}\n"
-        f"Updated at: {payload.get('updated_at') or '-'}"
+        "Colab Dataset Export Hazırdır (Polars Parquet)\n\n"
+        f"Versiya: {payload.get('dataset_version', '-')}\n"
+        f"Ümumi nümunə: {payload.get('total_samples', 0)} ({round(total_sec / 60.0, 2)} dəq)\n"
+        f"• train: {train_info.get('samples', 0)} sətir ({train_info.get('seconds', 0)} san)\n"
+        f"• val: {val_info.get('samples', 0)} sətir ({val_info.get('seconds', 0)} san)\n"
+        f"• test: {test_info.get('samples', 0)} sətir ({test_info.get('seconds', 0)} san)\n"
+        f"Qovluq: {payload.get('output_dir') or '-'}\n\n"
+        "Növbəti addım: Google Colab-da `run/colab_train_azlingo.ipynb` açın, "
+        "bu Parquet fayllarını + Telegram saxlancdan səsləri çəkib real Whisper STT / VITS TTS öyrədin."
     )
 
 
@@ -352,7 +288,7 @@ def transcribe_youtube(video_id):
         response = requests.post(
             f"{ML_ENGINE_URL}/youtube/transcribe",
             json={"video_id": video_id},
-            timeout=3600,
+            timeout=10800,
         )
         response.raise_for_status()
         payload = response.json()
@@ -414,6 +350,23 @@ def verify_transcript(video_id, path, action):
         return None
 
 
+def verify_youtube_video_bulk(video_id):
+    """Bulk-approve all transcribed segments of a video."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/transcripts/verify-video",
+            json={"video_id": video_id},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("Bulk verified video %s: %s", video_id, payload)
+        return payload
+    except Exception as exc:
+        logger.warning("Could not bulk verify video %s: %s", video_id, exc)
+        return None
+
+
 def edit_transcript(video_id, path, text):
     """Human edit + verify one transcript."""
     try:
@@ -437,7 +390,7 @@ def auto_label_gender(video_id=None):
         response = requests.post(
             f"{ML_ENGINE_URL}/youtube/gender/autolabel",
             json={"video_id": video_id},
-            timeout=600,
+            timeout=120,
         )
         response.raise_for_status()
         payload = response.json()
@@ -462,6 +415,32 @@ def set_video_gender(video_id, gender):
         return payload
     except Exception as exc:
         logger.warning("Could not set video gender %s: %s", video_id, exc)
+        return None
+
+
+def fetch_all_videos():
+    """Fetch all ingested YouTube videos with gender, purpose, and progress."""
+    try:
+        response = requests.get(f"{ML_ENGINE_URL}/youtube/videos", timeout=30)
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.warning("Could not fetch all videos: %s", exc)
+        return None
+
+
+def set_video_purpose(video_id, purpose):
+    """Set video training purpose: stt_only | tts_and_stt."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/videos/purpose",
+            json={"video_id": video_id, "purpose": purpose},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.warning("Could not set video purpose %s: %s", video_id, exc)
         return None
 
 

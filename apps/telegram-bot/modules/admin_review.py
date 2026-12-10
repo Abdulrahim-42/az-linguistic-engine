@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import tempfile
@@ -21,6 +22,7 @@ REVIEW_BACK = admin_panel_module.BTN_BACK_PANEL
 
 # --- YouTube transcript review (human verify gate, sovereignty §8) ---
 TX_APPROVE = "✓ Mətn Düzgündür"
+TX_APPROVE_VIDEO = "✓ Videonu Toplu Təsdiqlə"
 TX_REJECT = "✗ Mətn Yanlışdır"
 TX_EDIT = "✎ Mətni Düzəlt"
 TX_CANCEL_EDIT = "Düzəlişi Ləğv Et"
@@ -177,6 +179,7 @@ def build_tx_menu():
     return ReplyKeyboardMarkup(
         [
             [TX_APPROVE, TX_REJECT],
+            [TX_APPROVE_VIDEO],
             [TX_EDIT, TX_NEXT],
             [TX_CHANGE_SEX, TX_BACK],
         ],
@@ -330,7 +333,7 @@ async def show_gender_phase(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             f"Transkriptlər yoxlanıldı ✓\n"
             f"Cins avtomatik təyin edilir ({len(videos)} video, ~{30 * len(videos)} saniyə)..."
         )
-        result = ml_engine_service.auto_label_gender()
+        result = await asyncio.to_thread(ml_engine_service.auto_label_gender)
         if result and result.get("status") == "ok":
             if result.get("labeled"):
                 await update.message.reply_text(
@@ -388,7 +391,7 @@ async def handle_tx_review_action(update: Update, context: ContextTypes.DEFAULT_
         )
         return True
 
-    if session.get("tx_editing") and text not in (TX_APPROVE, TX_REJECT, TX_CHANGE_SEX, TX_G_MALE, TX_G_FEMALE, TX_G_UNKNOWN):
+    if session.get("tx_editing") and text not in (TX_APPROVE, TX_APPROVE_VIDEO, TX_REJECT, TX_CHANGE_SEX, TX_G_MALE, TX_G_FEMALE, TX_G_UNKNOWN):
         if not current or not current.get("path"):
             session.pop("tx_editing", None)
             await show_next_tx_review(update, context, session)
@@ -465,6 +468,30 @@ async def handle_tx_review_action(update: Update, context: ContextTypes.DEFAULT_
             {"video_id": video_id, "title": current.get("title"), "segments": "?"},
             reason="Bu videonun cinsini seçin:",
         )
+        return True
+
+    if text == TX_APPROVE_VIDEO:
+        if not current or not current.get("video_id"):
+            await update.message.reply_text(
+                "Aktiv video yoxdur. `Növbəti Transkript` düyməsinə basın.",
+                reply_markup=build_tx_menu(),
+            )
+            return True
+        video_id = current["video_id"]
+        res = ml_engine_service.verify_youtube_video_bulk(video_id)
+        if res and res.get("status") == "ok":
+            count = res.get("approved_count", 0)
+            session.pop("tx_current", None)
+            await update.message.reply_text(
+                f"Video ({video_id}) üzrə {count} segment toplu təsdiqləndi ✓",
+                reply_markup=build_tx_menu(),
+            )
+            await show_next_tx_review(update, context, session)
+        else:
+            await update.message.reply_text(
+                "Toplu təsdiq alınmadı. ML engine-i yoxlayın.",
+                reply_markup=build_tx_menu(),
+            )
         return True
 
     if text in (TX_APPROVE, TX_REJECT):
