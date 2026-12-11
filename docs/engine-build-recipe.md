@@ -45,8 +45,8 @@ Colab GPU Training (Whisper STT + VITS TTS) ... ⬜ Ready to run: run/colab_trai
 | **S0 ✅** | AZ Frontend: `tts/frontend.py` (numbers, AZN, dates, ordinals, time) + `nlp/` vowel/case fixes | 155/155 prompts normalized cleanly |
 | **S1 ✅** | 24/7 Collection + YouTube ingest + Telegram channel storage (`-1005832912899`) + human verification (`Transkript Yoxla`) | Continuous clean audio + verified transcripts |
 | **S2 🔶** | Scale verified corpus: target **2–5 hours** verified STT pairs and **1–3 hours** clean single-speaker TTS (`tts_and_stt`) per voice; click `Colab Dataset Export` in Telegram | `train.parquet` / `val.parquet` / `test.parquet` exported |
-| **S3 ⬜** | Open `run/colab_train_azlingo.ipynb` in Google Colab (T4/L4/A100 GPU) → hydrate audio from Telegram → fine-tune **Whisper STT** + **VITS TTS (`mms-tts-azj`)** | Saved weights in `artifacts/models/{stt,tts}/`, WER & audio check pass |
-| **S4 ⬜** | Deploy AzLingo 1.0 weights back to server (`POST /stt` + `local-vits-az` in `tts/synthesize.py`), monitor RTF/RAM via `/metrics` | Live AzLingo 1.0 STT + TTS serving real users |
+| **S3 ✅** | Trained **Whisper STT** (`artifacts/models/stt/`) + **VITS Female TTS** (`artifacts/models/tts-female/`) on Colab T4 GPU via `run/colab_train_azlingo.ipynb` | Saved `.safetensors` weights + live playback verified (Male VITS next) |
+| **S4 🔶** | Docker PyTorch + Prometheus + Grafana stack live locally (`POST /stt` `local-whisper-az` + `POST /tts` `local-vits-az-female`); 24/7 cloud server pending | Full stack running locally; scale data & deploy to ≥4–8 GB server |
 
 ---
 
@@ -64,3 +64,12 @@ Colab GPU Training (Whisper STT + VITS TTS) ... ⬜ Ready to run: run/colab_trai
 1. Fine-tuned Whisper STT checkpoint live behind `POST /stt` with measured test WER
 2. Fine-tuned VITS TTS checkpoint(s) (`local-vits-az`) serving `POST /tts` without relying on Edge-TTS
 3. Public documentation (`docs/colab-training-guide.md`, `README.md`) & open codebase cleanly separated from `.env` secrets
+
+---
+
+## 6. Scaling Plans (5–10h Videos & Replacing Gemini Limits)
+
+1. **Unlimited Long-Form Ingestion:** Remove or raise the `max_segments=150` cap (`max_segments=0`) with `prune_local=True` so 5–10 hour audiobooks split completely via streaming 5-min `ffmpeg` chunks without filling the 45 GB VM disk.
+2. **GPU Batch Transcription (`faster-whisper` / AzLingo STT):** For 1,000–3,000+ segments, bypass Gemini free-tier RPM/RPD limits by batch-transcribing hydrated Telegram `.wav` clips on Google Colab GPU (`~5–10 min` per 1,000 clips) and importing transcripts back into `provenance_*.json`.
+3. **Automated Source Discovery:** Add a daily `systemd` timer watching curated Azerbaijani audiobook channels/playlists (`expand_source_urls()`), skipping already-ingested `video_id`s.
+4. **Optional Vocal Isolation (GPU only):** For music-backed sources, run `demucs` vocal separation on Colab GPU rather than the 1 GB Oracle VM (which filters noisy/music clips via `webrtcvad` + spectral flatness).

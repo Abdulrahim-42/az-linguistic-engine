@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-az_speech_ml}
+      POSTGRES_USER: ${DB_USER:-az_speech}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-CHANGE_ME}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docs/local-base-schema.sql:/docker-entrypoint-initdb.d/01-base.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-az_speech} -d ${DB_NAME:-az_speech_ml}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ml-engine:
+    build:
+      context: .
+      dockerfile: docker/ml-engine.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DATA_STORAGE_PATH: /app/data/telegram-collector-dataset
+      PYTHONPATH: /app/apps/ml-engine
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+    ports:
+      - "5001:5001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  telegram-bot:
+    build:
+      context: .
+      dockerfile: docker/telegram-bot.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      ML_ENGINE_URL: http://ml-engine:5001
+      DATA_STORAGE_PATH: /app/data/telegram-collector-dataset
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ml-engine:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - ml-engine
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  pgdata:
+  promdata:
+  grafanadata:

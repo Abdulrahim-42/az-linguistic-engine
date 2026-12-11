@@ -55,10 +55,24 @@ def _load_stt_bundle(model_dir: Path):
     verify_local_model_dir(model_dir)
 
     import torch
-    from transformers import AutoConfig, AutoProcessor, Wav2Vec2ForCTC, WhisperForConditionalGeneration
+    from transformers import (
+        AutoConfig,
+        AutoProcessor,
+        Wav2Vec2ForCTC,
+        WhisperFeatureExtractor,
+        WhisperForConditionalGeneration,
+        WhisperProcessor,
+        WhisperTokenizerFast,
+    )
 
     cfg = AutoConfig.from_pretrained(str(model_dir), local_files_only=True)
-    processor = AutoProcessor.from_pretrained(str(model_dir), local_files_only=True)
+    try:
+        processor = AutoProcessor.from_pretrained(str(model_dir), local_files_only=True)
+    except Exception:
+        from types import SimpleNamespace
+        feat = WhisperFeatureExtractor.from_pretrained(str(model_dir), local_files_only=True)
+        tok = WhisperTokenizerFast(tokenizer_file=str(model_dir / "tokenizer.json"))
+        processor = SimpleNamespace(feature_extractor=feat, tokenizer=tok, batch_decode=tok.batch_decode)
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     if getattr(cfg, "model_type", "") == "whisper":
