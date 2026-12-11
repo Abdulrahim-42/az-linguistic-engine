@@ -21,6 +21,7 @@ _MODEL_CACHE: dict[str, object] = {}
 
 def resolve_stt_model_dir() -> Path | None:
     candidates = [
+        ROOT_DIR / "artifacts" / "models" / "stt",
         FINAL_ENGINES_DIR / "stt",
         ROOT_DIR / "apps" / "ml-engine" / "data" / "models" / "stt",
     ]

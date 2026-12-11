@@ -228,8 +228,9 @@ def edge_tts_synthesize(text, gender="female"):
 
 
 def _resolve_local_vits_dir(gender: str) -> Path | None:
-    candidates = [
-        FINAL_ENGINES_DIR / gender / "vits",
+    candidates = [ 
+        ROOT_DIR / "artifacts" / "models" / f"tts-{gender}" ,
+        FINAL_ENGINES_DIR / gender / "vits" ,
         ROOT_DIR / "apps" / "ml-engine" / "data" / "models" / f"tts_{gender}",
     ]
     for path in candidates:
@@ -248,10 +249,17 @@ def _synthesize_with_local_vits(text: str, gender: str):
     enforce_offline_env()
     verify_local_model_dir(model_dir)
     key = str(model_dir)
-    if key not in _VITS_CACHE:
-        from transformers import AutoTokenizer, VitsModel
+    if key not in _VITS_CACHE: 
+        import json 
+        from transformers import AutoTokenizer, VitsModel 
 
-        tokenizer = AutoTokenizer.from_pretrained(key, local_files_only=True)
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(key, local_files_only=True)
+        except Exception:
+            vocab_path = model_dir / "vocab.json"
+            if not vocab_path.exists():
+                raise
+            tokenizer = json.loads(vocab_path.read_text(encoding="utf-8"))
         model = VitsModel.from_pretrained(key, local_files_only=True)
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model = model.to(device).eval()
@@ -259,7 +267,17 @@ def _synthesize_with_local_vits(text: str, gender: str):
 
     tokenizer, model = _VITS_CACHE[key]
     device = next(model.parameters()).device
-    inputs = tokenizer(text, return_tensors="pt").to(device)
+    if isinstance(tokenizer, dict):
+        ids = [0]
+        for ch in text.lower():
+            if ch in tokenizer:
+                ids.extend([tokenizer[ch], 0])
+        input_ids = torch.tensor([ids], dtype=torch.long).to(device)
+        inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
+    else:
+        inputs = tokenizer(text, return_tensors="pt").to(device)
+
+
     with torch.no_grad():
         waveform = model(**inputs).waveform[0].cpu().numpy()
     sr = int(getattr(model.config, "sampling_rate", 16000) or 16000)
