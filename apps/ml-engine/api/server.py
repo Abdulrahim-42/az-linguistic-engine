@@ -195,15 +195,15 @@ class FinalEngineEvaluationResult(BaseModel):
 
 class YoutubeIngestReq(BaseModel):
     url: str
-    max_segments: int = 150
+    max_segments: int = 0
     speaker_id: str = "youtube"
     purpose: str = "stt_only"
-    prune_local: bool = False
+    prune_local: bool = True
 
 
 class YoutubeBatchIngestReq(BaseModel):
     urls: list[str]
-    max_segments: int = 150
+    max_segments: int = 0
     max_videos: int = 10
     speaker_id: str = "youtube"
     purpose: str = "stt_only"
@@ -754,6 +754,30 @@ def youtube_video_purpose(req: PurposeSetReq):
     """Set video training purpose (stt_only vs tts_and_stt)."""
     try:
         return youtube_pipeline_service.set_video_purpose(req.video_id, req.purpose)
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "error": str(exc)[:500]}
+
+
+class VideoDeleteReq(BaseModel):
+    video_id: str
+
+
+@app.post("/youtube/videos/delete")
+def youtube_video_delete(req: VideoDeleteReq):
+    """Permanently delete one ingested video (Telegram channel audio + metadata)."""
+    try:
+        return youtube_pipeline_service.delete_video(req.video_id)
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "error": str(exc)[:500]}
+
+
+@app.post("/youtube/videos/remove-flagged")
+def youtube_video_remove_flagged(req: VideoDeleteReq):
+    """Remove only a video's QC-flagged segments (audio + metadata), keeping the good ones."""
+    try:
+        return youtube_pipeline_service.remove_flagged_segments(req.video_id)
     except Exception as exc:
         traceback.print_exc()
         return {"status": "failed", "error": str(exc)[:500]}

@@ -33,7 +33,7 @@ def is_configured() -> bool:
     return bool(token and chat_id)
 
 
-def _extract_media_file_id(payload: dict) -> str:
+def _extract_media(payload: dict) -> tuple[str, int | None]:
     result = payload.get("result") or {}
     media = (
         result.get("document")
@@ -44,18 +44,20 @@ def _extract_media_file_id(payload: dict) -> str:
     )
     if not media or not media.get("file_id"):
         raise RuntimeError(f"Telegram upload returned no media file_id: {str(payload)[:200]}")
-    return media["file_id"]
+    return media["file_id"], result.get("message_id")
 
 
-def upload_file(path: str | Path, caption: str = "", mime_type: str | None = None) -> str | None:
-    """Upload a local file to TELEGRAM_STORAGE_CHAT_ID. Returns file_id or None."""
+def _upload(
+    path: str | Path, caption: str = "", mime_type: str | None = None
+) -> tuple[str | None, int | None]:
+    """Upload a local file; returns (file_id, message_id) or (None, None)."""
     token, chat_id = credentials()
     if not token or not chat_id:
-        return None
+        return None, None
     file_path = Path(path)
     if not file_path.exists() or file_path.stat().st_size == 0:
         logger.warning("Telegram upload skipped, missing/empty file: %s", file_path)
-        return None
+        return None, None
     if file_path.stat().st_size > MAX_BOT_UPLOAD_BYTES:
         raise ValueError(
             f"File exceeds Telegram Bot API 50 MB upload limit ({file_path.stat().st_size} bytes): {file_path.name}"
@@ -80,9 +82,41 @@ def upload_file(path: str | Path, caption: str = "", mime_type: str | None = Non
             time.sleep(wait_s + 0.5)
             continue
         response.raise_for_status()
-        return _extract_media_file_id(response.json())
+        return _extract_media(response.json())
 
-    return None
+    return None, None
+
+
+def upload_file(path: str | Path, caption: str = "", mime_type: str | None = None) -> str | None:
+    """Upload a local file to TELEGRAM_STORAGE_CHAT_ID. Returns file_id or None."""
+    file_id, _ = _upload(path, caption, mime_type)
+    return file_id
+
+
+def upload_file_with_message(
+    path: str | Path, caption: str = "", mime_type: str | None = None
+) -> tuple[str | None, int | None]:
+    """Upload a local file; returns (file_id, message_id). The message_id is what
+    later lets delete_message() remove this audio from the channel."""
+    return _upload(path, caption, mime_type)
+
+
+def delete_message(message_id: int | None) -> bool:
+    """Delete a previously uploaded message from the storage channel (best effort)."""
+    token, chat_id = credentials()
+    if not token or not chat_id or not message_id:
+        return False
+    try:
+        response = _SESSION.post(
+            f"{TG_API}/bot{token}/deleteMessage",
+            data={"chat_id": chat_id, "message_id": int(message_id)},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return bool(response.json().get("ok"))
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+        logger.warning("deleteMessage %s failed: %s", message_id, exc)
+        return False
 
 
 def download_bytes(file_id: str) -> bytes | None:

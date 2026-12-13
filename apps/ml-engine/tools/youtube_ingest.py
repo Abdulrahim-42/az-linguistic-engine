@@ -405,7 +405,7 @@ def ingest(
     source: str,
     speaker_id: str,
     local_file: str | None,
-    max_segments: int = 150,
+    max_segments: int = 0,
     on_segment=None,
     purpose: str = "stt_only",
 ) -> dict:
@@ -501,7 +501,7 @@ def ingest(
                 # identical audio → previous transcription/storage still valid
                 for key in (
                     "transcript", "transcript_status", "transcripted_at",
-                    "storage_file_id", "storage_status", "uploaded_at",
+                    "storage_file_id", "storage_message_id", "storage_status", "uploaded_at",
                 ):
                     if old.get(key) is not None:
                         entry[key] = old[key]
@@ -591,7 +591,7 @@ def main():
     parser.add_argument("--local-file", help="process an existing audio file instead of downloading")
     parser.add_argument("--batch", help="text file with one URL (or video ID) per line; # = comment")
     parser.add_argument("--speaker-id", default="youtube", help="speaker folder id (default: youtube)")
-    parser.add_argument("--max-segments", type=int, default=150, help="max segments per video (0 = unlimited)")
+    parser.add_argument("--max-segments", type=int, default=0, help="max segments per video (0 = unlimited)")
     parser.add_argument("--max-videos", type=int, default=20, help="max videos per playlist/channel")
     parser.add_argument("--purpose", default="stt_only", choices=["stt_only", "tts_and_stt"], help="corpus purpose tag")
     parser.add_argument("--sync-telegram", action="store_true", help="upload segments to Telegram storage during ingest")

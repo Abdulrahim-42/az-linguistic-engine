@@ -39,6 +39,8 @@ BTN_VID_UNKNOWN = "Naməlum Et"
 BTN_VID_TTS = "TTS+STT Et"
 BTN_VID_STT = "Yalnız STT Et"
 BTN_VID_APPROVE = "✓ Videonu Toplu Təsdiqlə"
+BTN_VID_REMOVE_FLAGGED = "🗑 Flaglı Səsləri Sil"
+BTN_VID_DELETE = "🗑 Video Sil"
 
 STATE_PANEL = "admin_panel"
 STATE_USERS = "admin_users"
@@ -60,16 +62,17 @@ def build_admin_menu(role: str):
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
-def build_videos_menu():
-    return ReplyKeyboardMarkup(
-        [
-            [BTN_VID_MALE, BTN_VID_FEMALE, BTN_VID_UNKNOWN],
-            [BTN_VID_TTS, BTN_VID_STT],
-            [BTN_VID_APPROVE, BTN_VID_NEXT],
-            [BTN_BACK_PANEL],
-        ],
-        resize_keyboard=True,
-    )
+def build_videos_menu(has_flagged: bool = False):
+    rows = [
+        [BTN_VID_MALE, BTN_VID_FEMALE, BTN_VID_UNKNOWN],
+        [BTN_VID_TTS, BTN_VID_STT],
+        [BTN_VID_APPROVE, BTN_VID_NEXT],
+    ]
+    if has_flagged:
+        rows.append([BTN_VID_REMOVE_FLAGGED])
+    rows.append([BTN_VID_DELETE])
+    rows.append([BTN_BACK_PANEL])
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
 def build_user_menu(role: str):
@@ -184,15 +187,17 @@ async def show_current_video(update: Update, session: dict):
     g_map = {"male": "Kişi", "female": "Qadın", "unknown": "Naməlum"}
     p_map = {"tts_and_stt": "TTS + STT (təmiz tək səs)", "stt_only": "Yalnız STT"}
     mins = round(float(v.get("seconds") or 0.0) / 60.0, 2)
+    flagged = int(v.get("flagged") or 0)
     text = (
         f"Video {idx + 1}/{len(videos)}\n\n"
         f"ID: {v.get('video_id')}\n"
         f"Başlıq: {(v.get('title') or '-')[:70]}\n"
         f"Səs cinsi: {g_map.get(v.get('speaker_gender'), v.get('speaker_gender'))} ({v.get('speaker_gender_source', '-')})\n"
         f"Təyinat: {p_map.get(v.get('purpose'), v.get('purpose'))}\n"
-        f"Segmentlər: {v.get('verified_human', 0)} təsdiqli / {v.get('transcribed', 0)} TX / {v.get('kept', 0)} cəmi ({mins} dəq)"
+        f"Segmentlər: {v.get('verified_human', 0)} təsdiqli / {v.get('transcribed', 0)} TX / {v.get('kept', 0)} cəmi ({mins} dəq)\n"
+        f"Flaglı (QC uyğunsuz): {flagged}"
     )
-    await update.message.reply_text(text, reply_markup=build_videos_menu())
+    await update.message.reply_text(text, reply_markup=build_videos_menu(has_flagged=flagged > 0))
 
 
 async def show_system_monitor(update: Update, session: dict):
@@ -523,6 +528,47 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
 
     if mode == STATE_VIDEOS:
         vid = session.get("current_video_id")
+        pending_delete = session.get("confirm_delete_video")
+        if pending_delete:
+            session.pop("confirm_delete_video", None)
+            if text.strip().lower() in ("bəli", "beli", "yes"):
+                res = await asyncio.to_thread(ml_engine_service.delete_youtube_video, pending_delete)
+                if (res or {}).get("status") == "ok":
+                    msg = (
+                        f"🗑 Video ({pending_delete}) silindi.\n"
+                        f"Telegram kanalından silinən səs: {res.get('channel_messages_deleted', 0)}\n"
+                        f"records.csv-dən silinən sətir: {res.get('records_csv_rows_removed', 0)}"
+                    )
+                    if res.get("note"):
+                        msg += f"\n\n⚠️ {res['note']}"
+                else:
+                    msg = "Xəta: video silinmədi."
+                await update.message.reply_text(msg)
+                session["video_idx"] = 0
+            else:
+                await update.message.reply_text("Silinmə ləğv edildi.")
+            await show_current_video(update, session)
+            return True
+        pending_flag = session.get("confirm_remove_flagged_video")
+        if pending_flag:
+            session.pop("confirm_remove_flagged_video", None)
+            if text.strip().lower() in ("bəli", "beli", "yes"):
+                res = await asyncio.to_thread(ml_engine_service.remove_youtube_flagged, pending_flag)
+                if (res or {}).get("status") == "ok":
+                    msg = (
+                        f"🗑 {pending_flag}: {res.get('removed_segments', 0)} flaglı səs silindi.\n"
+                        f"Telegram kanalından silinən səs: {res.get('channel_messages_deleted', 0)}\n"
+                        f"Qalan sağlam segment: {res.get('kept_segments', 0)}"
+                    )
+                    if res.get("note"):
+                        msg += f"\n\n⚠️ {res['note']}"
+                else:
+                    msg = "Xəta: flaglı səslər silinmədi."
+                await update.message.reply_text(msg)
+            else:
+                await update.message.reply_text("Silinmə ləğv edildi.")
+            await show_current_video(update, session)
+            return True
         if text == BTN_VID_NEXT:
             session["video_idx"] = int(session.get("video_idx") or 0) + 1
             await show_current_video(update, session)
@@ -549,6 +595,21 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
             cnt = (res or {}).get("approved_count", 0)
             await update.message.reply_text(f"Video ({vid}) üzrə {cnt} segment təsdiqləndi ✓")
             await show_current_video(update, session)
+            return True
+        if text == BTN_VID_REMOVE_FLAGGED:
+            session["confirm_remove_flagged_video"] = vid
+            await update.message.reply_text(
+                f"⚠️ {vid} videosunun QC-flaglı səslərini (Whisper uyğunsuz) silmək istəyirsiniz?\n"
+                "Sağlam/təsdiqli segmentlər qalacaq.\n"
+                "Təsdiq üçün 'Bəli' yazın, ləğv üçün 'Xeyr'."
+            )
+            return True
+        if text == BTN_VID_DELETE:
+            session["confirm_delete_video"] = vid
+            await update.message.reply_text(
+                f"⚠️ {vid} videosunu və onun Telegram kanalındakı səslərini birdəfəlik silmək istəyirsiniz?\n"
+                "Təsdiq üçün 'Bəli' yazın, ləğv üçün 'Xeyr'."
+            )
             return True
 
     if mode == STATE_USERS:

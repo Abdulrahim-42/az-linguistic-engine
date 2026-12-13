@@ -38,10 +38,10 @@ def _provenance_path(video_id: str) -> Path:
 
 def ingest_url(
     url: str,
-    max_segments: int = 150,
+    max_segments: int = 0,
     speaker_id: str = "youtube",
     purpose: str = "stt_only",
-    prune_local: bool = False,
+    prune_local: bool = True,
 ) -> dict:
     """Download + split a YouTube URL and push every kept segment to the
     Telegram storage channel IMMEDIATELY (per segment, during the split loop).
@@ -67,9 +67,11 @@ def ingest_url(
             entry["storage_status"] = "storage_disabled"
             return
         caption = f"{entry.get('path', '').split('/')[-1]} | {speaker_id} | {seg_path.stem}"
-        file_id = tg_storage_service.upload_file(Path(seg_path), caption=caption)
+        file_id, message_id = tg_storage_service.upload_file_with_message(Path(seg_path), caption=caption)
         if file_id:
             entry["storage_file_id"] = file_id
+            if message_id:
+                entry["storage_message_id"] = message_id
             entry["storage_status"] = "uploaded"
             entry["uploaded_at"] = _now_iso()
             uploaded += 1
@@ -91,13 +93,15 @@ def ingest_url(
         and raw_path.stat().st_size <= tg_storage_service.MAX_BOT_UPLOAD_BYTES
     ):
         try:
-            raw_fid = tg_storage_service.upload_file(
+            raw_fid, raw_mid = tg_storage_service.upload_file_with_message(
                 raw_path,
                 caption=f"raw_yt_{result['video_id']}_{raw_path.name}",
                 mime_type="application/octet-stream",
             )
             if raw_fid:
                 provenance["raw_storage_file_id"] = raw_fid
+                if raw_mid:
+                    provenance["raw_storage_message_id"] = raw_mid
                 provenance["raw_uploaded_at"] = _now_iso()
                 _write_prov(prov_path, provenance)
         except Exception as exc:
@@ -138,7 +142,7 @@ def _extract_video_id_hint(url: str) -> str | None:
 
 def ingest_batch(
     sources: list[str],
-    max_segments: int = 150,
+    max_segments: int = 0,
     max_videos: int = 10,
     speaker_id: str = "youtube",
     purpose: str = "stt_only",
@@ -255,6 +259,189 @@ def _update_records_csv(text_by_path: dict[str, str], *, overwrite: bool = False
     return changed
 
 
+def _remove_records_paths(paths: set[str]) -> int:
+    """Delete records.csv rows whose processed_path is in `paths`."""
+    if not paths:
+        return 0
+    tool = _load_ingest_tool()
+    records_file = tool.RECORDS_FILE
+    if not records_file.exists():
+        return 0
+    rows = list(csv.reader(records_file.open("r", encoding="utf-8"), delimiter="|"))
+    if not rows:
+        return 0
+    header, body = rows[0], rows[1:]
+    kept = [row for row in body if not (len(row) >= 6 and row[5] in paths)]
+    removed = len(body) - len(kept)
+    if removed:
+        with records_file.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle, delimiter="|")
+            writer.writerow(header)
+            writer.writerows(kept)
+    return removed
+
+
+def delete_video(video_id: str, delete_telegram: bool = True) -> dict:
+    """Permanently remove one ingested video: its Telegram channel audio + all metadata.
+
+    - Deletes the channel messages holding this video's segments/raw file. This is
+      only possible for videos ingested AFTER message-id tracking was added; older
+      videos never stored their Telegram message ids, so their channel audio cannot
+      be targeted (reported via `note`).
+    - Removes the video's rows from records.csv and deletes its provenance file.
+    - Does NOT touch already-exported Parquet datasets or trained model weights.
+    """
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    segments = provenance.get("segments", [])
+
+    message_ids: list[int] = [int(s["storage_message_id"]) for s in segments if s.get("storage_message_id")]
+    if provenance.get("raw_storage_message_id"):
+        message_ids.append(int(provenance["raw_storage_message_id"]))
+
+    deleted = failed = 0
+    if delete_telegram:
+        for mid in message_ids:
+            if tg_storage_service.delete_message(mid):
+                deleted += 1
+            else:
+                failed += 1
+
+    seg_paths = {s.get("path") for s in segments if s.get("path")}
+    records_removed = _remove_records_paths(seg_paths)
+
+    local_removed = 0
+    for seg in segments:
+        seg_path = Path(seg.get("path") or "")
+        if seg_path.exists():
+            try:
+                seg_path.unlink()
+                local_removed += 1
+            except OSError:
+                pass
+    raw_path = Path(provenance.get("raw_path") or "")
+    if raw_path.exists():
+        try:
+            raw_path.unlink()
+            local_removed += 1
+        except OSError:
+            pass
+
+    prov_path.unlink()
+    remaining = len(list(_load_ingest_tool().METADATA_DIR.glob("provenance_*.json")))
+
+    note = None
+    if delete_telegram and segments and not message_ids:
+        note = (
+            "Channel audio could NOT be removed: this video was ingested before "
+            "message-id tracking, so its Telegram message ids were never stored."
+        )
+    logger.info(
+        "Deleted video [%s]: %s channel msg(s) removed, %s records row(s), %s local file(s)",
+        video_id,
+        deleted,
+        records_removed,
+        local_removed,
+    )
+    return {
+        "status": "ok",
+        "video_id": video_id,
+        "segments": len(segments),
+        "channel_messages_targeted": len(message_ids),
+        "channel_messages_deleted": deleted,
+        "channel_messages_failed": failed,
+        "records_csv_rows_removed": records_removed,
+        "local_files_removed": local_removed,
+        "videos_remaining": remaining,
+        "note": note,
+    }
+
+
+def remove_flagged_segments(video_id: str, delete_telegram: bool = True) -> dict:
+    """Remove ONLY a video's QC-flagged segments (audio + metadata), keep the good ones.
+
+    Drops every `flagged_qc` segment from the provenance, deletes its Telegram channel
+    message (only possible when `storage_message_id` was recorded) + local file, and
+    removes its records.csv rows. The video itself and its verified segments are kept.
+    """
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    segments = provenance.get("segments", [])
+
+    flagged = [s for s in segments if s.get("transcript_status") == "flagged_qc"]
+    kept = [s for s in segments if s.get("transcript_status") != "flagged_qc"]
+    if not flagged:
+        return {
+            "status": "ok",
+            "video_id": video_id,
+            "removed_segments": 0,
+            "kept_segments": len(kept),
+            "channel_messages_deleted": 0,
+            "local_files_removed": 0,
+            "records_csv_rows_removed": 0,
+            "note": "no flagged segments",
+        }
+
+    message_ids: list[int] = [int(s["storage_message_id"]) for s in flagged if s.get("storage_message_id")]
+    deleted = failed = 0
+    if delete_telegram:
+        for mid in message_ids:
+            if tg_storage_service.delete_message(mid):
+                deleted += 1
+            else:
+                failed += 1
+
+    seg_paths = {s.get("path") for s in flagged if s.get("path")}
+    records_removed = _remove_records_paths(seg_paths)
+
+    local_removed = 0
+    for seg in flagged:
+        seg_path = Path(seg.get("path") or "")
+        if seg_path.exists():
+            try:
+                seg_path.unlink()
+                local_removed += 1
+            except OSError:
+                pass
+
+    provenance["segments"] = kept
+    provenance["segments_kept"] = len(kept)
+    provenance["flagged_removed_at"] = _now_iso()
+    provenance["flagged_removed_count"] = provenance.get("flagged_removed_count", 0) + len(flagged)
+    prov_path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    note = None
+    if delete_telegram and not message_ids:
+        note = (
+            "Telegram kanalındakı səs silinə bilmədi: bu video mesaj-id izləmədən əvvəl "
+            "ingest edilib, ona görə mesaj id-ləri saxlanmayıb. Dataset-dən silindi."
+        )
+    logger.info(
+        "Removed flagged segments [%s]: %s segment(s), %s channel msg(s), %s records row(s), %s local file(s)",
+        video_id,
+        len(flagged),
+        deleted,
+        records_removed,
+        local_removed,
+    )
+    return {
+        "status": "ok",
+        "video_id": video_id,
+        "removed_segments": len(flagged),
+        "kept_segments": len(kept),
+        "channel_messages_targeted": len(message_ids),
+        "channel_messages_deleted": deleted,
+        "channel_messages_failed": failed,
+        "records_csv_rows_removed": records_removed,
+        "local_files_removed": local_removed,
+        "note": note,
+    }
+
+
 def transcribe_video(video_id: str, limit: int | None = None, force: bool = False) -> dict:
     """Gemini-transcribe all kept segments of an ingested video (sovereignty §8).
 
@@ -364,7 +551,9 @@ def pending_transcripts(limit: int = 300) -> dict:
         except (OSError, json.JSONDecodeError):
             continue
         for seg in provenance.get("segments", []):
-            if seg.get("transcript_status") == "unverified_gemini" and seg.get("transcript"):
+            # unverified_gemini = awaiting first human look; flagged_qc = Whisper QC
+            # disagreed with the stored text (tool: tools/apply_qc_results.py).
+            if seg.get("transcript_status") in ("unverified_gemini", "flagged_qc") and seg.get("transcript"):
                 items.append(
                     {
                         "video_id": provenance.get("video_id"),
@@ -385,21 +574,25 @@ def pending_transcripts(limit: int = 300) -> dict:
 def corpus_stats() -> dict:
     """Read-only YouTube corpus counters for Dataset Summary (display only).
 
-    Buckets per segment by transcript_status: verified / unverified /
-    rejected / no_text (never transcribed or Gemini failed — re-transcribable).
-    Gender buckets use the video-level speaker_gender label (auto or human).
+    Buckets per segment by transcript_status: verified (human + machine) /
+    unverified / flagged / rejected / no_text (never transcribed or Gemini
+    failed — re-transcribable). Gender buckets use the video-level
+    speaker_gender label (auto or human).
     """
     tool = _load_ingest_tool()
     stats = {
         "videos": 0,
         "segments": 0,
         "verified": 0,
+        "verified_human": 0,
+        "verified_machine": 0,
         "verified_seconds": 0.0,
         "verified_male": 0,
         "verified_female": 0,
         "verified_unknown": 0,
         "verified_unlabeled": 0,
         "unverified": 0,
+        "flagged": 0,
         "rejected": 0,
         "no_text": 0,
         "unlabeled_videos": 0,
@@ -419,9 +612,13 @@ def corpus_stats() -> dict:
         for seg in segments:
             stats["segments"] += 1
             status = seg.get("transcript_status") or ""
-            if status == "verified_human":
+            if status in ("verified_human", "verified_machine"):
                 stats["verified"] += 1
                 stats["verified_seconds"] += seg.get("duration_s") or 0
+                if status == "verified_machine":
+                    stats["verified_machine"] += 1
+                else:
+                    stats["verified_human"] += 1
                 if gender == "male":
                     stats["verified_male"] += 1
                 elif gender == "female":
@@ -432,6 +629,8 @@ def corpus_stats() -> dict:
                     stats["verified_unlabeled"] += 1
             elif status == "unverified_gemini":
                 stats["unverified"] += 1
+            elif status == "flagged_qc":
+                stats["flagged"] += 1
             elif status == "rejected_human":
                 stats["rejected"] += 1
             else:
@@ -514,6 +713,7 @@ def list_all_videos() -> list[dict]:
         kept = len(segs)
         transcribed = sum(1 for s in segs if (s.get("transcript") or "").strip())
         verified = sum(1 for s in segs if s.get("transcript_status") == "verified_human")
+        flagged = sum(1 for s in segs if s.get("transcript_status") == "flagged_qc")
         seconds = round(sum(float(s.get("duration_s") or 0.0) for s in segs), 1)
         out.append(
             {
@@ -525,6 +725,7 @@ def list_all_videos() -> list[dict]:
                 "kept": kept,
                 "transcribed": transcribed,
                 "verified_human": verified,
+                "flagged": flagged,
                 "seconds": seconds,
             }
         )
@@ -775,7 +976,11 @@ def _stable_yt_submission_id(video_id: str, path: str, used_ids: set[int]) -> in
 
 
 def get_verified_training_samples() -> list[dict]:
-    """Return all human-verified YouTube segments formatted for training manifests."""
+    """Return all verified YouTube segments formatted for training manifests.
+
+    Includes both human-verified (`verified_human`) and Whisper-QC-confirmed
+    (`verified_machine`) transcripts — the text is unchanged in either case.
+    """
     tool = _load_ingest_tool()
     samples: list[dict] = []
     used_ids: set[int] = set()
@@ -794,7 +999,7 @@ def get_verified_training_samples() -> list[dict]:
         for seg in provenance.get("segments", []):
             if not seg.get("passed_gate"):
                 continue
-            if seg.get("transcript_status") != "verified_human":
+            if seg.get("transcript_status") not in ("verified_human", "verified_machine"):
                 continue
             text = (seg.get("transcript") or "").strip()
             path = seg.get("path")

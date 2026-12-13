@@ -1,5 +1,5 @@
 import logging
-from telegram import ReplyKeyboardMarkup, Update
+from telegram import BotCommand, ReplyKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 from modules import admin_access as admin_access_module
 from modules import admin_panel as admin_panel_module
@@ -207,6 +207,16 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def on_startup(application: Application):
     me = await application.bot.get_me()
     logger.info("Unified bot started as @%s (%s)", me.username, me.first_name)
+    # Register the `/` command menu so admins can tap instead of typing.
+    await application.bot.set_my_commands(
+        [
+            BotCommand("menu", "Menyu / Menu"),
+            BotCommand("admin", "Admin panel"),
+            BotCommand("admin_logout", "Admin logout"),
+            BotCommand("admin_reset", "Reset admin PIN"),
+            BotCommand("ping", "Online yoxla / Ping"),
+        ]
+    )
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -217,6 +227,15 @@ async def admin_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     session = user_sessions.get(chat_id, {"mode": "main"})
     user_sessions[chat_id] = session
+    # Still logged in and the account is still an active admin → reopen the panel
+    # without asking for the PIN again (session slides for ADMIN_SESSION_MINUTES).
+    if admin_access_module.is_admin_authenticated(session) and admin_access_module.db_service.get_effective_admin_user(
+        update.effective_user.id
+    ):
+        session["admin_expires_at"] = admin_access_module.admin_auth_service.admin_session_expires_at()
+        admin_panel_module.set_admin_state(session, admin_panel_module.STATE_PANEL)
+        await admin_panel_module.show_admin_home(update, session)
+        return
     await admin_access_module.start_admin_login(update, context, session)
 
 

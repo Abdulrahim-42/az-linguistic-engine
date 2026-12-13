@@ -242,7 +242,7 @@ def build_processing_feedback(payload):
 
 # --- YouTube + Gemini client (owner-approved exception: sovereignty §8) ---
 
-def ingest_youtube(url, max_segments=150, prune_local=False):
+def ingest_youtube(url, max_segments=0, prune_local=True):
     """Download + split a YouTube URL. Long call (video download)."""
     try:
         response = requests.post(
@@ -259,7 +259,7 @@ def ingest_youtube(url, max_segments=150, prune_local=False):
         return None
 
 
-def ingest_youtube_batch(urls, max_segments=150, max_videos=10, transcribe=True, prune_local=True):
+def ingest_youtube_batch(urls, max_segments=0, max_videos=10, transcribe=True, prune_local=True):
     """Expand playlists/channels/multiple URLs and ingest into Telegram storage."""
     try:
         response = requests.post(
@@ -364,6 +364,40 @@ def verify_youtube_video_bulk(video_id):
         return payload
     except Exception as exc:
         logger.warning("Could not bulk verify video %s: %s", video_id, exc)
+        return None
+
+
+def delete_youtube_video(video_id):
+    """Permanently delete one ingested video (Telegram channel audio + metadata)."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/videos/delete",
+            json={"video_id": video_id},
+            timeout=300,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("Deleted video %s: %s", video_id, payload)
+        return payload
+    except Exception as exc:
+        logger.warning("Could not delete video %s: %s", video_id, exc)
+        return None
+
+
+def remove_youtube_flagged(video_id):
+    """Remove only a video's QC-flagged segments (audio + metadata), keep the good ones."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/videos/remove-flagged",
+            json={"video_id": video_id},
+            timeout=300,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("Removed flagged segments for video %s: %s", video_id, payload)
+        return payload
+    except Exception as exc:
+        logger.warning("Could not remove flagged segments for video %s: %s", video_id, exc)
         return None
 
 
