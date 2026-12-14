@@ -732,6 +732,48 @@ def list_all_videos() -> list[dict]:
     return out
 
 
+def qc_sample(n: int = 20, seed: int | None = None) -> dict:
+    """Return N random `verified_machine` segments (audio file_id + stored text).
+
+    Used by the admin bot's QC spot-check: the admin listens to each clip and
+    compares it against the stored text to estimate how trustworthy Whisper's
+    `agree` verdict really is (all current verified clips are machine-only).
+    """
+    import random
+
+    tool = _load_ingest_tool()
+    pool: list[dict] = []
+    for prov_path in sorted(tool.METADATA_DIR.glob("provenance_*.json")):
+        try:
+            prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        video_id = prov.get("video_id") or prov_path.stem.replace("provenance_", "")
+        gender = (prov.get("speaker_gender") or "unknown").strip().lower()
+        for seg in prov.get("segments") or []:
+            if seg.get("transcript_status") != "verified_machine":
+                continue
+            text = (seg.get("transcript") or "").strip()
+            file_id = seg.get("storage_file_id")
+            if not text or not file_id:
+                continue
+            stem = Path(seg.get("path") or "").stem
+            pool.append(
+                {
+                    "video_id": video_id,
+                    "sample_id": f"yt:{video_id}:{stem}",
+                    "text": text,
+                    "storage_file_id": file_id,
+                    "duration_s": seg.get("duration_s"),
+                    "gender": gender,
+                }
+            )
+    rng = random.Random(seed)
+    rng.shuffle(pool)
+    picked = pool[: max(1, int(n))] if pool else []
+    return {"status": "ok", "pool_size": len(pool), "returned": len(picked), "samples": picked}
+
+
 def set_video_purpose(video_id: str, purpose: str) -> dict:
     """Set training purpose for one video: purpose ∈ stt_only | tts_and_stt."""
     purpose = (purpose or "").strip().lower()

@@ -783,6 +783,16 @@ def youtube_video_remove_flagged(req: VideoDeleteReq):
         return {"status": "failed", "error": str(exc)[:500]}
 
 
+@app.get("/youtube/qc-sample")
+def youtube_qc_sample(n: int = 20, seed: int | None = None):
+    """Random `verified_machine` clips (audio file_id + stored text) for a human QC spot-check."""
+    try:
+        return youtube_pipeline_service.qc_sample(n=n, seed=seed)
+    except Exception as exc:
+        traceback.print_exc()
+        return {"status": "failed", "error": str(exc)[:500]}
+
+
 @app.post("/transcribe/file", response_model=TranscribeResult)
 def transcribe_file(req: AnalyzeReq):
     """Transcribe a local audio file (path in req.text)."""

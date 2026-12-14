@@ -34,6 +34,7 @@ Polars Parquet Dataset Exporter ............... ✅ POST /dataset/export-parquet
 Prometheus Metrics (/metrics) ................. ✅ CPU, RAM, RTF, corpus gauges
 Verified Speech Corpus ........................ 🔶 Growing (target: 2–5h+ per track)
 Colab GPU Training (Whisper STT + VITS TTS) ... ⬜ Ready to run: run/colab_train_azlingo.ipynb
+Speaker Diarization (voice separation) ........ ⬜ Planned — Colab GPU, pyannote.audio (§7)
 ```
 
 ---
@@ -73,3 +74,29 @@ Colab GPU Training (Whisper STT + VITS TTS) ... ⬜ Ready to run: run/colab_trai
 2. **GPU Batch Transcription (`faster-whisper` / AzLingo STT):** For 1,000–3,000+ segments, bypass Gemini free-tier RPM/RPD limits by batch-transcribing hydrated Telegram `.wav` clips on Google Colab GPU (`~5–10 min` per 1,000 clips) and importing transcripts back into `provenance_*.json`.
 3. **Automated Source Discovery:** Add a daily `systemd` timer watching curated Azerbaijani audiobook channels/playlists (`expand_source_urls()`), skipping already-ingested `video_id`s.
 4. **Optional Vocal Isolation (GPU only):** For music-backed sources, run `demucs` vocal separation on Colab GPU rather than the 1 GB Oracle VM (which filters noisy/music clips via `webrtcvad` + spectral flatness).
+
+---
+
+## 7. Planned Stage: Speaker Diarization (Colab GPU)
+
+**Goal:** answer *"who spoke when"* in each clip so **TTS trains on one clean voice per model** while **STT keeps every speaker**.
+
+| Track | Data it uses | Routing rule |
+|---|---|---|
+| **TTS** | single-speaker chunks only | keep only clips where diarization labels **exactly one speaker** (+ single gender, clean) → per-voice VITS |
+| **STT** | the full mix | keep **all** segments — multi-speaker + accent variety → lower WER |
+
+**Why:** today voice separation is **manual per video**. Each ingested video carries a `purpose` tag (default `stt_only` in `ingest_url`, set via `set_video_purpose()`):
+- `tts_and_stt` = single clean narrator → usable for TTS
+- `stt_only`   = multi-speaker → STT only, excluded from TTS
+
+Diarization automates this: it can **harvest clean single-speaker chunks out of multi-speaker** news/interview audio — the fastest path to more TTS data, especially the currently-missing **male** voice (only 135 clips).
+
+**Tool (Colab GPU only — too heavy for the 1 GB / 2 CPU Oracle VM):**
+- `pyannote.audio` model `pyannote/speaker-diarization-3.1` (needs a HuggingFace token + accepting model terms).
+- Runs as a Colab notebook stage **after audio hydration**, over the same hydrated clips the QC/STT/TTS stages use.
+- **Output:** per-clip speaker turns (`start`, `end`, `speaker`).
+- **Routing:** clip with 1 speaker → candidate `tts_and_stt`; anything multi-speaker → `stt_only`.
+
+**Status:** ⬜ **Planned — not implemented.** No diarization code exists yet; this section only records the design so it is not forgotten.
+

@@ -1,10 +1,21 @@
 import asyncio
+import json
+import logging
+import re
+from datetime import datetime, timezone
+from pathlib import Path
 
 from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from services import db as db_service
 from services import ml_engine as ml_engine_service
+
+logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+QC_DIR = REPO_ROOT / "artifacts" / "qc-spotchecks"
+QC_SAMPLE_SIZE = 20
 
 
 BTN_ML = "Machine Learning / Speech Learning"
@@ -17,6 +28,7 @@ BTN_MONITOR = "System Monitor"
 BTN_VIDEOS = "Videolar & Səslər"
 BTN_YOUTUBE = "YouTube İngest"
 BTN_TX_REVIEW = "Transkript Yoxla"
+BTN_QC_SPOTCHECK = "🔍 QC Nümunə Yoxla"
 BTN_CHANGE_PIN = "PIN-i Dəyiş"
 BTN_LOGOUT = "Çıxış"
 
@@ -59,6 +71,7 @@ def build_admin_menu(role: str):
         rows.insert(3, [BTN_EXPORT_COLAB, BTN_MONITOR])
         rows.insert(4, [BTN_YOUTUBE, BTN_TX_REVIEW])
         rows.insert(5, [BTN_VIDEOS, BTN_ADMINS])
+        rows.insert(6, [BTN_QC_SPOTCHECK])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
@@ -198,6 +211,79 @@ async def show_current_video(update: Update, session: dict):
         f"Flaglı (QC uyğunsuz): {flagged}"
     )
     await update.message.reply_text(text, reply_markup=build_videos_menu(has_flagged=flagged > 0))
+
+
+async def show_qc_spotcheck(update: Update, context: ContextTypes.DEFAULT_TYPE, session: dict):
+    """Send N random verified clips (audio + stored text) for a human QC spot-check."""
+    await update.message.reply_text(
+        f"🔍 QC nümunə hazırlanır — təsdiqlənmiş səslərdən {QC_SAMPLE_SIZE} təsadüfi nümunə göndərilir..."
+    )
+    payload = await asyncio.to_thread(ml_engine_service.fetch_qc_sample, QC_SAMPLE_SIZE)
+    samples = (payload or {}).get("samples") or []
+    if not samples:
+        await update.message.reply_text(
+            "Nümunə tapılmadı (təsdiqlənmiş səs və ya saxlanca file_id yoxdur).",
+            reply_markup=build_admin_menu(session.get("admin_role", "admin")),
+        )
+        return
+    chat_id = update.effective_chat.id
+    n = len(samples)
+    sent = 0
+    for i, s in enumerate(samples, 1):
+        caption = f"{i}/{n} · {s.get('video_id')} ({s.get('gender') or '-'})\n{s.get('text', '')[:900]}"
+        try:
+            await context.bot.send_document(
+                chat_id=chat_id, document=s["storage_file_id"], caption=caption
+            )
+            sent += 1
+        except Exception as exc:
+            logger.warning("QC sample send failed (%s/%s): %s", i, n, exc)
+    session["qc_run"] = {
+        "n": n,
+        "samples": [
+            {"sample_id": s.get("sample_id"), "video_id": s.get("video_id"), "text": s.get("text")}
+            for s in samples
+        ],
+    }
+    await update.message.reply_text(
+        f"🔍 {sent}/{n} səs göndərildi. Hər səsə qulaq asın və MƏTNİ yoxlayın.\n"
+        "SƏHV olanların nömrəsini yazın (məs: `3, 11, 20`). Hamısı düzdürsə `0` yazın.",
+        parse_mode="Markdown",
+        reply_markup=build_admin_menu(session.get("admin_role", "admin")),
+    )
+
+
+async def finish_qc_spotcheck(update: Update, session: dict, text: str):
+    """Grade a QC spot-check: numbers the admin typed are the WRONG samples."""
+    run = session.pop("qc_run", None) or {}
+    samples = run.get("samples") or []
+    n = int(run.get("n") or len(samples))
+    nums = {int(x) for x in re.findall(r"\d+", text)}
+    wrong = {i for i in nums if 1 <= i <= n}
+    correct = max(0, n - len(wrong))
+    pct = round(100.0 * correct / n, 1) if n else 0.0
+    record = {
+        "at": datetime.now(timezone.utc).isoformat(),
+        "n": n,
+        "wrong_numbers": sorted(wrong),
+        "wrong_sample_ids": [samples[i - 1].get("sample_id") for i in sorted(wrong) if 0 < i <= len(samples)],
+        "correct": correct,
+        "accuracy_pct": pct,
+        "samples": samples,
+    }
+    try:
+        QC_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        (QC_DIR / f"qc_spotcheck_{stamp}.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        logger.warning("QC spot-check save failed: %s", exc)
+    await update.message.reply_text(
+        f"✅ QC nəticəsi: {correct}/{n} uyğun ({pct}%).\n"
+        f"Səhv: {', '.join(str(i) for i in sorted(wrong)) or 'yoxdur'}",
+        reply_markup=build_admin_menu(session.get("admin_role", "admin")),
+    )
 
 
 async def show_system_monitor(update: Update, session: dict):
@@ -448,6 +534,11 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
     role = session.get("admin_role", "admin")
     mode = current_admin_state(session)
 
+    qc_run = session.get("qc_run")
+    if qc_run and mode == STATE_PANEL and text and re.fullmatch(r"[0-9,;\s]+", text):
+        await finish_qc_spotcheck(update, session, text)
+        return True
+
     if text == BTN_REVIEW:
         push_admin_state(session, STATE_REVIEW)
         from modules import admin_review as admin_review_module
@@ -502,6 +593,10 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
         session.pop("tx_editing", None)
         from modules import admin_review as admin_review_module
         await admin_review_module.show_next_tx_review(update, context, session)
+        return True
+
+    if role == "super_admin" and text == BTN_QC_SPOTCHECK:
+        await show_qc_spotcheck(update, context, session)
         return True
 
     if text == BTN_LOGOUT:

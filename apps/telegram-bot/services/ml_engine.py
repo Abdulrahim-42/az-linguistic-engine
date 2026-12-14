@@ -401,6 +401,21 @@ def remove_youtube_flagged(video_id):
         return None
 
 
+def fetch_qc_sample(n=20):
+    """Fetch N random verified_machine clips (audio file_id + stored text) for a QC spot-check."""
+    try:
+        response = requests.get(
+            f"{ML_ENGINE_URL}/youtube/qc-sample",
+            params={"n": n},
+            timeout=60,
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.warning("Could not fetch QC sample: %s", exc)
+        return None
+
+
 def edit_transcript(video_id, path, text):
     """Human edit + verify one transcript."""
     try:
