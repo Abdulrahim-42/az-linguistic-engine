@@ -13,6 +13,7 @@ psycopg[binary]
 webrtcvad-wheels
 edge-tts
 yt-dlp
+curl_cffi
 polars
 prometheus-client
 psutil

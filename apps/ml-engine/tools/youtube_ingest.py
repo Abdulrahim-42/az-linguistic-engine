@@ -109,22 +109,41 @@ def _ytdlp_base_opts() -> dict:
     if js_runtimes:
         opts["js_runtimes"] = js_runtimes
 
+    # Browser impersonation (curl_cffi) hardens against YouTube bot checks.
+    # YOUTUBE_IMPERSONATE="" disables it; default "chrome" matches YouTube best.
+    impersonate = (os.environ.get("YOUTUBE_IMPERSONATE") or "chrome").strip()
+    if impersonate:
+        try:
+            import curl_cffi  # noqa: F401 — required for impersonation
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+
+            opts["impersonate"] = ImpersonateTarget.from_str(impersonate)
+        except Exception:
+            pass  # impersonation is best-effort, never fatal
+
     if not shutil.which("ffmpeg"):
         local_ffmpeg = Path.home() / ".local" / "bin" / "ffmpeg"
         if local_ffmpeg.is_file():
             opts["ffmpeg_location"] = str(local_ffmpeg.parent)
 
-    cookie_env = (os.environ.get("YOUTUBE_COOKIES_FILE") or "").strip()
-    candidates = []
-    if cookie_env:
-        p = Path(cookie_env).expanduser()
-        candidates.append(p if p.is_absolute() else (REPO_ROOT / p))
-    candidates.append(REPO_ROOT / "youtube_cookies.txt")
+    # Cookies: an explicit browser (host runs with a logged-in session) wins;
+    # otherwise fall back to a Netscape cookies.txt file.
+    browser_env = (os.environ.get("YOUTUBE_COOKIES_FROM_BROWSER") or "").strip()
+    if browser_env:
+        name, _, profile = browser_env.partition(":")
+        opts["cookiesfrombrowser"] = (name.lower(), profile or None, None, None)
+    else:
+        cookie_env = (os.environ.get("YOUTUBE_COOKIES_FILE") or "").strip()
+        candidates = []
+        if cookie_env:
+            p = Path(cookie_env).expanduser()
+            candidates.append(p if p.is_absolute() else (REPO_ROOT / p))
+        candidates.append(REPO_ROOT / "youtube_cookies.txt")
 
-    for candidate in candidates:
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            opts["cookiefile"] = str(candidate)
-            break
+        for candidate in candidates:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                opts["cookiefile"] = str(candidate)
+                break
 
     proxy = (os.environ.get("YOUTUBE_PROXY") or "").strip()
     if proxy:
