@@ -248,7 +248,7 @@ def ingest_youtube(url, max_segments=0, prune_local=True):
         response = requests.post(
             f"{ML_ENGINE_URL}/youtube/ingest",
             json={"url": url, "max_segments": max_segments, "prune_local": prune_local},
-            timeout=900,
+            timeout=3600,
         )
         response.raise_for_status()
         payload = response.json()
