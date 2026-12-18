@@ -249,13 +249,14 @@ async def show_next_tx_review(update: Update, context: ContextTypes.DEFAULT_TYPE
     }
 
     transcript = (item.get("transcript") or "").strip()
+    tx_source = "Whisper" if "whisper" in (item.get("transcript_status") or "") else "Gemini"
     caption = (
         "Transkript yoxlaması (human verify — §8)\n"
         f"Qalan: {len(items)}\n"
         f"Video: {(item.get('title') or '-')[:50]}\n"
         f"Segment: {Path(item.get('path') or '').name} ({item.get('duration_s') or '?'}s)\n"
         f"{gender_line(item)}\n\n"
-        f"Gemini mətni:\n\"{transcript[:400]}\"\n\n"
+        f"{tx_source} mətni:\n\"{transcript[:400]}\"\n\n"
         f"{TX_APPROVE} — səs mətnə uyğundur (training-ə hazır)\n"
         f"{TX_REJECT} — mətn yanlışdır (silinir, yenidən yazılır)"
     )

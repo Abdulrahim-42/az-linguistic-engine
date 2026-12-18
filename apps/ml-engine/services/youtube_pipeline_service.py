@@ -36,15 +36,16 @@ def _provenance_path(video_id: str) -> Path:
     return tool.METADATA_DIR / f"provenance_{video_id}.json"
 
 
-def ingest_url(
-    url: str,
-    max_segments: int = 0,
-    speaker_id: str = "youtube",
-    purpose: str = "stt_only",
-    prune_local: bool = True,
+def _ingest_with_storage(
+    source: str,
+    local_file: str | None,
+    max_segments: int,
+    speaker_id: str,
+    purpose: str,
+    prune_local: bool,
 ) -> dict:
-    """Download + split a YouTube URL and push every kept segment to the
-    Telegram storage channel IMMEDIATELY (per segment, during the split loop).
+    """Shared engine: split (download OR local file) and push every kept segment
+    to the Telegram storage channel IMMEDIATELY (per segment, during the split loop).
 
     Returns result dict; raises on failure. Gemini is NOT involved here — the
     data lands in storage whether transcription ever runs or not.
@@ -80,7 +81,7 @@ def ingest_url(
             entry["storage_status"] = "upload_failed"
             failed_uploads += 1
 
-    result = tool.ingest(url, speaker_id, None, max_segments, on_segment=on_segment, purpose=purpose)
+    result = tool.ingest(source, speaker_id, local_file, max_segments, on_segment=on_segment, purpose=purpose)
     prov_path = Path(result["provenance"])
     provenance = json.loads(prov_path.read_text(encoding="utf-8"))
 
@@ -114,7 +115,7 @@ def ingest_url(
     kept = [seg for seg in provenance["segments"] if seg.get("passed_gate")]
     return {
         "status": "ok",
-        "url": url,
+        "url": source,
         "video_id": result["video_id"],
         "title": result["title"],
         "raw": result["raw"],
@@ -131,6 +132,32 @@ def ingest_url(
         if storage_enabled
         else "storage disabled — set BOT_TOKEN + TELEGRAM_STORAGE_CHAT_ID in .env",
     }
+
+
+def ingest_url(
+    url: str,
+    max_segments: int = 0,
+    speaker_id: str = "youtube",
+    purpose: str = "stt_only",
+    prune_local: bool = True,
+) -> dict:
+    """Download + split a YouTube URL and push every kept segment to Telegram storage."""
+    return _ingest_with_storage(url, None, max_segments, speaker_id, purpose, prune_local)
+
+
+def ingest_local_file(
+    path: str,
+    max_segments: int = 0,
+    speaker_id: str = "local",
+    purpose: str = "tts_and_stt",
+    prune_local: bool = True,
+) -> dict:
+    """Split an EXISTING (e.g. echo-cleaned) audio file and push segments to
+    Telegram storage — same engine as ingest_url, no download.
+
+    Used for cleaned audiobook / Qur'an audio: clean once, then let the normal
+    pipeline slice + store it, exactly like a YouTube link."""
+    return _ingest_with_storage(path, path, max_segments, speaker_id, purpose, prune_local)
 
 
 def _extract_video_id_hint(url: str) -> str | None:
@@ -551,15 +578,17 @@ def pending_transcripts(limit: int = 300) -> dict:
         except (OSError, json.JSONDecodeError):
             continue
         for seg in provenance.get("segments", []):
-            # unverified_gemini = awaiting first human look; flagged_qc = Whisper QC
-            # disagreed with the stored text (tool: tools/apply_qc_results.py).
-            if seg.get("transcript_status") in ("unverified_gemini", "flagged_qc") and seg.get("transcript"):
+            # unverified_gemini / unverified_whisper = awaiting first human look
+            # (tools/import_transcripts.py); flagged_qc = Whisper QC disagreed with
+            # the stored text (tool: tools/apply_qc_results.py).
+            if seg.get("transcript_status") in ("unverified_gemini", "unverified_whisper", "flagged_qc") and seg.get("transcript"):
                 items.append(
                     {
                         "video_id": provenance.get("video_id"),
                         "title": provenance.get("title"),
                         "path": seg.get("path"),
                         "transcript": seg.get("transcript"),
+                        "transcript_status": seg.get("transcript_status"),
                         "duration_s": seg.get("duration_s"),
                         "storage_file_id": seg.get("storage_file_id"),
                         "speaker_gender": provenance.get("speaker_gender"),
@@ -575,9 +604,9 @@ def corpus_stats() -> dict:
     """Read-only YouTube corpus counters for Dataset Summary (display only).
 
     Buckets per segment by transcript_status: verified (human + machine) /
-    unverified / flagged / rejected / no_text (never transcribed or Gemini
-    failed — re-transcribable). Gender buckets use the video-level
-    speaker_gender label (auto or human).
+    unverified (Gemini or imported Whisper candidate) / flagged / rejected /
+    no_text (never transcribed or Gemini failed — re-transcribable). Gender
+    buckets use the video-level speaker_gender label (auto or human).
     """
     tool = _load_ingest_tool()
     stats = {
@@ -627,7 +656,7 @@ def corpus_stats() -> dict:
                     stats["verified_unknown"] += 1
                 else:
                     stats["verified_unlabeled"] += 1
-            elif status == "unverified_gemini":
+            elif status in ("unverified_gemini", "unverified_whisper"):
                 stats["unverified"] += 1
             elif status == "flagged_qc":
                 stats["flagged"] += 1

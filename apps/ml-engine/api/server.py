@@ -276,8 +276,11 @@ class TranscriptItem(BaseModel):
     title: str | None = None
     path: str
     transcript: str = ""
+    transcript_status: str | None = None
     duration_s: float | None = None
     storage_file_id: str | None = None
+    speaker_gender: str | None = None
+    speaker_gender_source: str | None = None
 
 
 class TranscriptPendingResult(BaseModel):

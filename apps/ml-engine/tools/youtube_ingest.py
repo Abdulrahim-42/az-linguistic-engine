@@ -632,7 +632,13 @@ def main():
         from services import youtube_pipeline_service
 
         if args.local_file:
-            result = ingest(source, args.speaker_id, args.local_file, args.max_segments, purpose=args.purpose)
+            result = youtube_pipeline_service.ingest_local_file(
+                args.local_file,
+                max_segments=args.max_segments,
+                speaker_id=args.speaker_id,
+                purpose=args.purpose,
+                prune_local=args.prune_local,
+            )
         else:
             result = youtube_pipeline_service.ingest_batch(
                 [source],

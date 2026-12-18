@@ -33,7 +33,7 @@ DATASET_ROOT = Path(
 METADATA_DIR = DATASET_ROOT / "metadata"
 
 # only relabel segments that already carry a QC-relevant status
-TOUCHABLE_STATUSES = {"verified_human", "verified_machine", "unverified_gemini", "flagged_qc"}
+TOUCHABLE_STATUSES = {"verified_human", "verified_machine", "unverified_gemini", "unverified_whisper", "flagged_qc"}
 
 
 def _now_iso() -> str:

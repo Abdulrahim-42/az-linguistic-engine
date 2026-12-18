@@ -100,3 +100,56 @@ Diarization automates this: it can **harvest clean single-speaker chunks out of 
 
 **Status:** ⬜ **Planned — not implemented.** No diarization code exists yet; this section only records the design so it is not forgotten.
 
+---
+
+## 8. Data Strategy — Sovereignty, STT vs TTS, Per-Voice Profiles
+
+### 8.1 Sovereignty rule (where a model *starts* matters, not where the audio came from)
+
+- **Sovereignty = the model's starting weights.** Data source (YouTube, Gemini) is a *separate* concern (rights + quality).
+- ❌ Fine-tuning from `facebook/mms-tts-azj` bakes **Meta weights** into the model → **not sovereign** + `CC-BY-NC-4.0` (**non-commercial, cannot sell**).
+- ✅ Sovereign path = **train VITS from scratch** (random init) on **our own audio** → only our weights, free to sell.
+- ⚠️ Any model already built from the MMS seed (e.g. `tts-female`) stays **non-sovereign** until retrained from scratch.
+
+### 8.2 STT vs TTS want opposite data
+
+| Track | Speakers used | Why |
+|---|---|---|
+| **STT** | **Mix everything** — men, women, accents, ages | Diversity lowers WER; a recognizer must understand *everyone* |
+| **TTS** | **One voice per model** — never mix genders | Mixing = blurry "average" voice that jumps around; product target = **1 clear voice per gender** |
+
+- **STT:** train on the **whole corpus** (mixed).
+- **TTS:** **filter into per-voice sets** before training — `tts_and_stt` clips, **single speaker**, **single gender**, clean.
+- "Serve all Azerbaijanis" is achieved by STT diversity **+** producing clear voices; it is **not** achieved by mixing voices into one TTS model.
+- Voice **cloning** ("adapt to any random person") is a **separate** model type (e.g. XTTS) — a later feature, not automatic.
+
+### 8.3 Per-voice profile (the unit TTS training consumes)
+
+**1 profile = 1 voice = 1 model.** Each voice is a manifest of its identity + its clips:
+
+```json
+{
+  "voice_id": "rasim_balayev",
+  "gender": "male",
+  "name": "Rasim Balayev",
+  "age": null,
+  "duration_hours": 24.5,
+  "clips": [
+    { "audio": "raw/rasim_0001.wav", "transcript": "...", "duration": 12.3 }
+  ]
+}
+```
+
+- Identity fields (`gender`, `name`, `age`, `duration_hours`) = the voice's header.
+- `clips[]` = the actual training pairs (audio path + text + duration). Training needs **both** the header **and** the clip list.
+
+### 8.4 How the major players trained
+
+| Who | Approach |
+|---|---|
+| Big tech (Google / Microsoft / Amazon) | Large **multi-speaker** TTS + speaker embeddings → many voices |
+| Single-voice products (audiobook / brand voices) | **One model per voice** |
+| STT (Whisper, Meta MMS) | **Many speakers is the point** (~680,000 h, thousands of speakers) |
+
+**Our plan:** STT = mixed corpus ✅ · TTS = per-voice (`default_male`, `default_female`) from scratch ✅ · cloning = future feature ⬜
+
