@@ -509,6 +509,39 @@ def fetch_unlabeled_videos():
         return None
 
 
+def fetch_random_clip(video_id):
+    """Random kept segment of a video (for the listen button)."""
+    try:
+        response = requests.get(
+            f"{ML_ENGINE_URL}/youtube/videos/{video_id}/random-clip",
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("Random clip for %s: status=%s", video_id, payload.get("status"))
+        return payload
+    except Exception as exc:
+        logger.warning("Could not fetch random clip %s: %s", video_id, exc)
+        return None
+
+
+def run_stt_check(video_id):
+    """Random clip → local sovereign Whisper → transcript (STT test button)."""
+    try:
+        response = requests.post(
+            f"{ML_ENGINE_URL}/youtube/stt-check",
+            json={"video_id": video_id},
+            timeout=180,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info("STT check for %s: status=%s", video_id, payload.get("status"))
+        return payload
+    except Exception as exc:
+        logger.warning("Could not run STT check %s: %s", video_id, exc)
+        return None
+
+
 def build_youtube_ingest_text(payload):
     if payload is None:
         return "YouTube ingest alınmadı. ML engine-i yoxlayın."

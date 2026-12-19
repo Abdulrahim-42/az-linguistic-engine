@@ -13,6 +13,7 @@ import csv
 import json
 import logging
 import os
+import random
 import sys
 import zlib
 from pathlib import Path
@@ -671,6 +672,40 @@ def corpus_stats() -> dict:
 
 def _write_prov(prov_path: Path, provenance: dict) -> None:
     prov_path.write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def random_clip(video_id: str) -> dict:
+    """Pick a random kept segment of a video whose file exists on disk.
+
+    Powers the bot's «▶️ Səs Göndər» / «STT Yoxla» buttons: returns the local
+    path plus the Telegram storage_file_id (bot sends from TG when possible).
+    """
+    prov_path = _provenance_path(video_id)
+    if not prov_path.exists():
+        return {"status": "failed", "error": f"provenance not found: {video_id}"}
+    try:
+        provenance = json.loads(prov_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"status": "failed", "error": f"provenance unreadable: {exc}"}
+    segments = [
+        s
+        for s in provenance.get("segments", [])
+        if s.get("passed_gate", True) and s.get("path") and Path(s["path"]).exists()
+    ]
+    if not segments:
+        return {
+            "status": "failed",
+            "error": "segment faylları diskdə yoxdur (bəlkə silinib) — yenidən yükləyin",
+        }
+    seg = random.choice(segments)
+    return {
+        "status": "ok",
+        "video_id": video_id,
+        "title": provenance.get("title"),
+        "path": seg["path"],
+        "storage_file_id": seg.get("storage_file_id"),
+        "duration_s": seg.get("duration_s"),
+    }
 
 
 def unlabeled_videos() -> list[dict]:

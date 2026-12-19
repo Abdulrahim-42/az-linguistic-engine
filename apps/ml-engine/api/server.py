@@ -737,6 +737,70 @@ def youtube_videos_unlabeled():
         return UnlabeledVideosResult(status="failed", error=str(exc)[:500])
 
 
+class RandomClipResult(BaseModel):
+    status: str
+    video_id: str | None = None
+    title: str | None = None
+    path: str | None = None
+    storage_file_id: str | None = None
+    duration_s: float | None = None
+    error: str | None = None
+
+
+@app.get("/youtube/videos/{video_id}/random-clip", response_model=RandomClipResult)
+def youtube_random_clip(video_id: str):
+    """Random kept segment of a video (file on disk) — bot listen button."""
+    try:
+        return RandomClipResult(**youtube_pipeline_service.random_clip(video_id))
+    except Exception as exc:
+        traceback.print_exc()
+        return RandomClipResult(status="failed", error=str(exc)[:500])
+
+
+class STTCheckReq(BaseModel):
+    video_id: str
+
+
+class STTCheckResult(BaseModel):
+    status: str
+    video_id: str | None = None
+    path: str | None = None
+    storage_file_id: str | None = None
+    duration_s: float | None = None
+    engine: str = "none"
+    text: str | None = None
+    error: str | None = None
+
+
+@app.post("/youtube/stt-check", response_model=STTCheckResult)
+def youtube_stt_check(req: STTCheckReq):
+    """Random clip of the video → local sovereign Whisper → transcript.
+
+    Powers the bot's «STT Yoxla» button. No foreign API — same offline
+    stt_service behind POST /stt.
+    """
+    try:
+        clip = youtube_pipeline_service.random_clip(req.video_id)
+        if clip.get("status") != "ok":
+            return STTCheckResult(status="failed", video_id=req.video_id, error=clip.get("error"))
+        with open(clip["path"], "rb") as handle:
+            data = handle.read()
+        stt = stt_service.transcribe_audio_bytes(data)
+        return STTCheckResult(
+            status=stt.get("status", "failed"),
+            video_id=req.video_id,
+            path=clip.get("path"),
+            storage_file_id=clip.get("storage_file_id"),
+            duration_s=clip.get("duration_s"),
+            engine=stt.get("engine", "none"),
+            text=stt.get("text"),
+            error=stt.get("error"),
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return STTCheckResult(status="failed", video_id=req.video_id, error=str(exc)[:500])
+
+
 class PurposeSetReq(BaseModel):
     video_id: str
     purpose: str  # stt_only | tts_and_stt

@@ -50,6 +50,8 @@ BTN_VID_FEMALE = "Qadın Et"
 BTN_VID_UNKNOWN = "Naməlum Et"
 BTN_VID_TTS = "TTS+STT Et"
 BTN_VID_STT = "Yalnız STT Et"
+BTN_VID_PLAY = "▶️ Səs Göndər"
+BTN_VID_STT_TEST = "STT Yoxla"
 BTN_VID_APPROVE = "✓ Videonu Toplu Təsdiqlə"
 BTN_VID_REMOVE_FLAGGED = "🗑 Flaglı Səsləri Sil"
 BTN_VID_DELETE = "🗑 Video Sil"
@@ -80,6 +82,7 @@ def build_videos_menu(has_flagged: bool = False):
         [BTN_VID_MALE, BTN_VID_FEMALE, BTN_VID_UNKNOWN],
         [BTN_VID_TTS, BTN_VID_STT],
         [BTN_VID_APPROVE, BTN_VID_NEXT],
+        [BTN_VID_PLAY, BTN_VID_STT_TEST],
     ]
     if has_flagged:
         rows.append([BTN_VID_REMOVE_FLAGGED])
@@ -182,6 +185,27 @@ async def show_dataset_summary(update: Update, session: dict):
         summary_text,
         reply_markup=build_admin_menu(session.get("admin_role", "admin")),
     )
+
+
+async def send_video_clip(context, chat_id: int, payload: dict) -> bool:
+    """Send a clip to the chat — TG file_id first, local file as fallback."""
+    caption = f"{payload.get('video_id') or '-'} · {payload.get('duration_s') or '?'}s"
+    file_id = payload.get("storage_file_id")
+    if file_id:
+        try:
+            await context.bot.send_document(chat_id=chat_id, document=file_id, caption=caption)
+            return True
+        except Exception as exc:
+            logger.warning("clip send by file_id failed, trying local path: %s", exc)
+    path = payload.get("path")
+    if path and Path(path).exists():
+        try:
+            with open(path, "rb") as handle:
+                await context.bot.send_document(chat_id=chat_id, document=handle, caption=caption)
+            return True
+        except Exception as exc:
+            logger.warning("clip send by path failed: %s", exc)
+    return False
 
 
 async def show_current_video(update: Update, session: dict):
@@ -683,6 +707,41 @@ async def handle_admin_panel_text(update: Update, context: ContextTypes.DEFAULT_
             res = await asyncio.to_thread(ml_engine_service.set_video_purpose, vid, p_val)
             msg = f"Təyinat yadda saxlanıldı: {text} ✓" if (res or {}).get("status") == "ok" else "Xəta: təyinat saxlanılmadı."
             await update.message.reply_text(msg)
+            await show_current_video(update, session)
+            return True
+        if text == BTN_VID_PLAY:
+            payload = await asyncio.to_thread(ml_engine_service.fetch_random_clip, vid)
+            if not payload or payload.get("status") != "ok":
+                err = (payload or {}).get("error") or "ML engine ilə əlaqə yoxdur"
+                await update.message.reply_text(f"Səs tapılmadı: {err}")
+            else:
+                ok = await send_video_clip(context, update.effective_chat.id, payload)
+                if not ok:
+                    await update.message.reply_text("Səs göndərildi (TG və diskdə tapılmadı).")
+            await show_current_video(update, session)
+            return True
+        if text == BTN_VID_STT_TEST:
+            await update.message.reply_text(
+                "🎙 STT yoxlanılır — lokal Whisper işləyir (5–20 saniyə)..."
+            )
+            payload = await asyncio.to_thread(ml_engine_service.run_stt_check, vid)
+            if not payload:
+                await update.message.reply_text("STT xətası: ML engine ilə əlaqə yoxdur.")
+            elif payload.get("status") == "failed":
+                await update.message.reply_text(f"STT xətası: {payload.get('error') or 'naməlum'}")
+            else:
+                await send_video_clip(context, update.effective_chat.id, payload)
+                if payload.get("status") == "ok":
+                    text_out = (payload.get("text") or "").strip() or "(boş nəticə)"
+                    await update.message.reply_text(
+                        f"🎙 Whisper dedi:\n\n{text_out}\n\n"
+                        f"engine: {payload.get('engine')} · səs: {payload.get('duration_s') or '?'}s"
+                    )
+                else:
+                    await update.message.reply_text(
+                        f"STT hazır deyil ({payload.get('status')}): "
+                        f"{payload.get('error') or 'model tapılmadı'}"
+                    )
             await show_current_video(update, session)
             return True
         if text == BTN_VID_APPROVE:
