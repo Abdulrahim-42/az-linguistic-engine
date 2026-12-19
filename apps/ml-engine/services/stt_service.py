@@ -5,6 +5,7 @@ SafeTensors weights under artifacts/final-engines/stt/ or data/models/stt/.
 """
 
 import io
+import os
 import time
 from pathlib import Path
 
@@ -20,6 +21,14 @@ _MODEL_CACHE: dict[str, object] = {}
 
 
 def resolve_stt_model_dir() -> Path | None:
+    # Explicit override (systemd STT_MODEL_DIR) — lets the 1 GB server run the
+    # lightweight dev model (artifacts/models/stt-base) while the trained
+    # 926 MB weights stay at artifacts/models/stt for bigger hardware.
+    env_dir = os.environ.get("STT_MODEL_DIR", "").strip()
+    if env_dir:
+        path = Path(env_dir)
+        if path.exists() and any(path.rglob("*.safetensors")):
+            return path
     candidates = [
         ROOT_DIR / "artifacts" / "models" / "stt",
         FINAL_ENGINES_DIR / "stt",
