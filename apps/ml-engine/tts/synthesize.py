@@ -5,6 +5,7 @@ import asyncio
 import time
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 
 try:
@@ -20,9 +21,21 @@ from services.profile_memory_service import (
     get_aggregated_gender_reference_audios,
 )
 from training.quarantine import enforce_offline_env, verify_local_model_dir
-from tts.frontend import normalize_az_text
+from nlp.phoneme import az_lower
+from tts.frontend import normalize_az_text, split_tts_segments
 
 _VITS_CACHE: dict[str, tuple[object, object]] = {}
+
+# torch >= 2.16 dropped the public `torch.jit.script` (moved to torch.jit._script.script),
+# which breaks transformers==4.46.3's VITS model (@torch.jit.script at modeling_vits.py:111).
+if torch is not None and not hasattr(torch.jit, "script"):
+    try:
+        import torch.jit._script as _torch_jit_script
+
+        if hasattr(_torch_jit_script, "script"):
+            torch.jit.script = _torch_jit_script.script
+    except Exception as shim_exc:
+        print(f"Warning: torch.jit.script shim failed: {shim_exc}")
 
 try:
     import transformers
@@ -239,6 +252,27 @@ def _resolve_local_vits_dir(gender: str) -> Path | None:
     return None
 
 
+# Prosody: the VITS/MMS tokenizer deletes punctuation, so we synthesise each
+# clause on its own and splice in real silence so commas/periods/exclamations
+# become audible pauses. A short tail pad prevents the final phoneme clipping.
+_VITS_LEAD_PAD_MS = 20
+_VITS_TAIL_PAD_MS = 90
+
+
+def _vits_generate(tokenizer, model, device, clause: str):
+    if isinstance(tokenizer, dict):
+        ids = [0]
+        for ch in clause:
+            if ch in tokenizer:
+                ids.extend([tokenizer[ch], 0])
+        input_ids = torch.tensor([ids], dtype=torch.long).to(device)
+        inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
+    else:
+        inputs = tokenizer(clause, return_tensors="pt").to(device)
+    with torch.no_grad():
+        return model(**inputs).waveform[0].cpu().numpy()
+
+
 def _synthesize_with_local_vits(text: str, gender: str):
     if torch is None:
         return None, "none"
@@ -267,20 +301,32 @@ def _synthesize_with_local_vits(text: str, gender: str):
 
     tokenizer, model = _VITS_CACHE[key]
     device = next(model.parameters()).device
-    if isinstance(tokenizer, dict):
-        ids = [0]
-        for ch in text.lower():
-            if ch in tokenizer:
-                ids.extend([tokenizer[ch], 0])
-        input_ids = torch.tensor([ids], dtype=torch.long).to(device)
-        inputs = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
-    else:
-        inputs = tokenizer(text, return_tensors="pt").to(device)
-
-
-    with torch.no_grad():
-        waveform = model(**inputs).waveform[0].cpu().numpy()
     sr = int(getattr(model.config, "sampling_rate", 16000) or 16000)
+
+    # az_lower fixes Azerbaijani I->ı / İ->i which Python's str.lower() gets wrong.
+    spoken = az_lower(text) or text
+    vocab = tokenizer if isinstance(tokenizer, dict) else (tokenizer.get_vocab() if hasattr(tokenizer, "get_vocab") else {})
+    if "," in vocab:
+        segments = [(spoken, 0)]
+    else:
+        segments = split_tts_segments(spoken) or [(spoken, 0)]
+
+    lead = np.zeros(int(sr * _VITS_LEAD_PAD_MS / 1000), dtype=np.float32)
+    pieces: list[np.ndarray] = []
+    for clause, pause_ms in segments:
+        waveform = _vits_generate(tokenizer, model, device, clause)
+        if waveform.size == 0:
+            continue
+        pieces.append(lead)
+        pieces.append(waveform.astype(np.float32, copy=False))
+        tail_ms = _VITS_TAIL_PAD_MS + int(pause_ms)
+        if tail_ms > 0:
+            pieces.append(np.zeros(int(sr * tail_ms / 1000), dtype=np.float32))
+
+    if not pieces:
+        return None, "none"
+    waveform = np.concatenate(pieces)
+
     wav_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
     wav_tmp.close()
     sf.write(wav_tmp.name, waveform, sr)
