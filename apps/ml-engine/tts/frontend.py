@@ -65,12 +65,25 @@ _ABBREVIATIONS = {
     "san.": "saniyə",
     "man.": "manat",
     "qəp.": "qəpik",
+    "prof.": "professor",
+    "dr.": "doktor",
+    "akad.": "akademik",
+    "şəh.": "şəhər",
+    "ray.": "rayon",
+    "küç.": "küçə",
+    "səh.": "səhifə",
     "mln": "milyon",
     "mlrd": "milyard",
     "kq": "kiloqram",
     "km": "kilometr",
     "sm": "santimetr",
     "mm": "millimetr",
+}
+
+_ROMAN_MAP = {
+    "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8,
+    "IX": 9, "X": 10, "XI": 11, "XII": 12, "XIII": 13, "XIV": 14, "XV": 15,
+    "XVI": 16, "XVII": 17, "XVIII": 18, "XIX": 19, "XX": 20, "XXI": 21,
 }
 
 _ORDINAL_SUFFIX_BY_LAST_VOWEL = {
@@ -264,9 +277,52 @@ def normalize_az_text(text: str) -> str:
     out = _replace_dates(out)
     out = _replace_times(out)
     out = _replace_currency_and_percent(out)
+    # Roman numerals followed by ordinal-context nouns (e.g. XXI əsr -> iyirmi birinci əsr)
+    out = re.sub(
+        r"\b(XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\s+(əsr|fəsil|cild|sinif|hissə|dövr|bölmə)\b",
+        lambda m: f"{ordinal_to_az_words(_ROMAN_MAP[m.group(1)])} {m.group(2)}",
+        out,
+    )
     out = _replace_ordinals_and_numbers(out)
     out = re.sub(r"\s+", " ", out).strip()
     return out
+
+
+_TTS_PAUSE_MS = {
+    ",": 150,
+    ";": 220,
+    ":": 220,
+    ".": 400,
+    "!": 400,
+    "?": 400,
+    "…": 500,
+}
+
+_TTS_BREAK_RE = re.compile(r"([,;:.!?…]+)")
+
+
+def split_tts_segments(text: str) -> list[tuple[str, int]]:
+    """Split text into ``(clause, trailing_pause_ms)`` pairs at punctuation.
+
+    The VITS/MMS tokenizer deletes every character outside its 42-token vocab
+    (punctuation included), so punctuation can never carry prosody inside the
+    model. We instead synthesise each clause on its own and insert real silence
+    while joining the audio, so commas/periods/exclamations become audible
+    pauses and each clause gets its own intonation contour.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+
+    parts = _TTS_BREAK_RE.split(text)
+    segments: list[tuple[str, int]] = []
+    for idx in range(0, len(parts), 2):
+        clause = parts[idx].strip()
+        marks = parts[idx + 1] if idx + 1 < len(parts) else ""
+        if clause:
+            pause_ms = max((_TTS_PAUSE_MS.get(mark, 0) for mark in marks), default=0)
+            segments.append((clause, pause_ms))
+    return segments
 
 
 def normalize_for_stt_eval(text: str) -> str:
@@ -277,14 +333,29 @@ def normalize_for_stt_eval(text: str) -> str:
 
 
 def prepare_for_tts(text: str) -> dict:
-    """Return normalized text, word list, and IPA phoneme sequence for TTS."""
+    """Return normalized text, word list, stress/orthoepy, prosody segments, and IPA."""
+    from nlp.phoneme import orthoepy_pronunciation
+    from nlp.syllable import find_stress, split_syllables
+    from nlp.syntax import analyze_syntax
+
     normalized = normalize_az_text(text)
     words = re.findall(r"[A-Za-zƏəĞğIıİiÖöÜüÇçŞş]+", normalized)
-    word_phonemes = [{"word": w, "ipa": "".join(text_to_phonemes(w))} for w in words]
+    word_phonemes = [
+        {
+            "word": w,
+            "orthoepy": orthoepy_pronunciation(w),
+            "ipa": "".join(text_to_phonemes(w)),
+            "syllables": split_syllables(w),
+            "stress_index": find_stress(w),
+        }
+        for w in words
+    ]
     return {
         "original_text": text,
         "normalized_text": normalized,
         "ipa_text": " ".join(item["ipa"] for item in word_phonemes),
         "word_count": len(words),
         "words": word_phonemes,
+        "prosody_segments": [{"clause": c, "pause_ms": p} for c, p in split_tts_segments(normalized)],
+        "syntax": analyze_syntax(normalized),
     }

@@ -1,0 +1,1458 @@
+{
+  "dataset_name": "Sovereign Azerbaijani NLP Language Engine — Grammar Taxonomy",
+  "language": "az",
+  "language_name": "Azərbaycan dili",
+  "script": "Azerbaijani Latin",
+  "dataset_version": "0.1.0",
+  "source_scope": {
+    "description": "Structured from the user's supplied topic list and textbook table-of-contents excerpts.",
+    "source_type": "topic_inventory_and_table_of_contents",
+    "important_limitation": "This source lists subject areas and some textbook page references. It does not contain the full explanations, complete paradigms, exception lists, or verified rule statements. Entries are therefore coverage topics, not executable grammar rules.",
+    "bibliography_excerpt": [
+      "Ə. Əfəndizadə, B. Əhmədov. Azərbaycan dili. 5-ci sinif. Bakı, 2002.",
+      "Ə. Əfəndizadə, N. Xudiyev, Ə. Abbasov, H. Əsgərov. Azərbaycan dili. 5-ci sinif. Bakı, 2003.",
+      "R. İsmayılov, X. Qasımova, F. Şahbazlı, Q. Əmircanova. Azərbaycan dili. 5-ci sinif. Bakı, 2008.",
+      "B. Əhmədov, A. Axundov. Azərbaycan dili. 6-cı sinif. Bakı, 2002.",
+      "B. Əhmədov, A. Axundov, B. Xəlilov. Azərbaycan dili. 6–7-ci siniflər. Bakı, 2002.",
+      "R. İsmayılov, F. Ellazov. Azərbaycan dili. 6-cı sinif. Bakı, 2008.",
+      "R. İsmayılov, X. Qasımova, F. Ellazov. Azərbaycan dili. 7-ci sinif. Bakı, 2008.",
+      "Q. Kazımov, F. Şahbazlı. Azərbaycan dili. 8-ci sinif. Bakı, 2008.",
+      "Q. Kazımov. Azərbaycan dili. 9-cu sinif. Bakı, 2008.",
+      "T. Hacıyev, N. Cəfərov, N. Xudiyev. Azərbaycan dili. 10-cu sinif. Bakı, 2009.",
+      "T. Hacıyev, N. Cəfərov, N. Xudiyev. Azərbaycan dili. 11-ci sinif. Bakı, 2009.",
+      "Azərbaycan dilinin orfoqrafiya lüğəti. Bakı, 2004.",
+      "Ə. Əfəndizadə. Orfoqrafiya-orfoepiya lüğəti. Bakı, 2005.",
+      "Orfoqrafiya-orfoepiya lüğəti. Abituriyent jurnalının xüsusi buraxılışı. Bakı, 2012.",
+      "Azərbaycan dilinin omonimlər lüğəti. Bakı, Şərq-Qərb, 2007.",
+      "Nəriman İsmayılov. Frazeologiya lüğəti. Çıraq nəşriyyatı, Bakı, 2004."
+    ]
+  },
+  "entry_semantics": {
+    "kind": "coverage_topic",
+    "status": "topic_only",
+    "rule_status_values": [
+      "topic_only",
+      "draft_rule",
+      "verified_rule",
+      "exception_documented",
+      "deprecated"
+    ],
+    "instruction": "Do not treat a topic name as proof of a specific linguistic rule. Add rule statements only after checking a reliable source and examples."
+  },
+  "domains": [
+    {
+      "id": "phonetics_phonology",
+      "name_az": "Fonetika və fonologiya",
+      "priority": "critical",
+      "topics": [
+        [
+          "alphabet",
+          "Əlifba və hərflər",
+          "Alphabet; Azerbaijani Latin letters"
+        ],
+        [
+          "phoneme",
+          "Fonem",
+          "Phoneme"
+        ],
+        [
+          "vowel_system",
+          "Sait səslər",
+          "Vowels"
+        ],
+        [
+          "vowel_open_closed",
+          "Açıq və qapalı saitlər",
+          "Open and close vowels"
+        ],
+        [
+          "vowel_rounding",
+          "Dodaqlanan və dodaqlanmayan saitlər",
+          "Rounded and unrounded vowels"
+        ],
+        [
+          "vowel_length",
+          "Bəzi saitlərin uzun tələffüzü",
+          "Long vowel pronunciation in specified words"
+        ],
+        [
+          "consonant_system",
+          "Samit səslər",
+          "Consonants"
+        ],
+        [
+          "consonant_voicing",
+          "Kar və cingiltili samitlər",
+          "Voiceless and voiced consonants"
+        ],
+        [
+          "syllable",
+          "Heca",
+          "Syllable structure and syllabification"
+        ],
+        [
+          "stress",
+          "Vurğu",
+          "Word stress and stress behavior"
+        ],
+        [
+          "intonation",
+          "İntonasiya",
+          "Sentence intonation; critical for speech and prosody"
+        ],
+        [
+          "phonetic_analysis",
+          "Fonetik təhlil",
+          "Phonetic analysis"
+        ],
+        [
+          "vowel_harmony",
+          "Ahəng qanunu",
+          "Vowel harmony"
+        ],
+        [
+          "pronunciation_double_vowels",
+          "Qoşa saitli sözlərin tələffüzü",
+          "Pronunciation of words with adjacent/doubled vowels"
+        ],
+        [
+          "pronunciation_double_consonants",
+          "Qoşa samitli sözlərin tələffüzü",
+          "Pronunciation of words with doubled consonants"
+        ],
+        [
+          "pronunciation_final_voiced",
+          "Söz sonunda cingiltili samitlərin tələffüzü",
+          "Pronunciation of voiced consonants at word end"
+        ],
+        [
+          "pronunciation_final_q_k",
+          "Sonu q və k ilə bitən çoxhecalı sözlərin tələffüzü",
+          "Pronunciation of multisyllabic words ending in q or k"
+        ],
+        [
+          "prosodic_boundaries",
+          "Şifahi nitqdə fasilə və prosodik sərhədlər",
+          "Pause and prosodic boundary handling"
+        ]
+      ]
+    },
+    {
+      "id": "orthography_orthoepy",
+      "name_az": "Orfoqrafiya və orfoepiya",
+      "priority": "critical",
+      "topics": [
+        [
+          "orthography",
+          "Orfoqrafiya",
+          "Standard spelling"
+        ],
+        [
+          "orthoepy",
+          "Orfoepiya",
+          "Standard pronunciation"
+        ],
+        [
+          "spelling_rules",
+          "Orfoqrafiya qaydaları",
+          "Spelling rules"
+        ],
+        [
+          "pronunciation_rules",
+          "Orfoepiya qaydaları",
+          "Pronunciation rules"
+        ],
+        [
+          "word_boundary",
+          "Sözlərin sətirdən-sətrə keçirilməsi",
+          "Word hyphenation across lines"
+        ],
+        [
+          "double_consonant_spelling",
+          "Qoşa samitli sözlərin yazılışı",
+          "Spelling of words with doubled consonants"
+        ],
+        [
+          "same_double_final_consonants",
+          "Sonu eynicinsli qoşa samitlə bitən söz köklərinin yazılışı",
+          "Spelling of stems ending in identical doubled consonants"
+        ],
+        [
+          "final_voiced_spelling",
+          "Söz sonunda cingiltili samitlərin yazılışı",
+          "Spelling of voiced consonants at word end"
+        ],
+        [
+          "final_q_k_spelling",
+          "Sonu q və k ilə bitən çoxhecalı sözlərin yazılışı",
+          "Spelling of multisyllabic words ending in q or k"
+        ],
+        [
+          "suffix_spelling",
+          "Şəkilçilərin yazılışı",
+          "Suffix spelling and attachment"
+        ],
+        [
+          "numeral_spelling",
+          "Sayların orfoqrafiyası",
+          "Numeral spelling"
+        ],
+        [
+          "punctuation_spelling_interface",
+          "Durğu işarələrinin yazı norması",
+          "Punctuation conventions"
+        ]
+      ]
+    },
+    {
+      "id": "lexicology",
+      "name_az": "Leksikologiya",
+      "priority": "high",
+      "topics": [
+        [
+          "lexical_grammatical_meaning",
+          "Sözün leksik və qrammatik mənası",
+          "Lexical and grammatical meaning"
+        ],
+        [
+          "literal_figurative",
+          "Həqiqi və məcazi məna",
+          "Literal and figurative meaning"
+        ],
+        [
+          "monosemy_polysemy",
+          "Təkmənalı və çoxmənalı sözlər",
+          "Monosemy and polysemy"
+        ],
+        [
+          "homonyms",
+          "Omonimlər",
+          "Homonyms"
+        ],
+        [
+          "synonyms",
+          "Sinonimlər",
+          "Synonyms"
+        ],
+        [
+          "antonyms",
+          "Antonimlər",
+          "Antonyms"
+        ],
+        [
+          "common_vocabulary",
+          "Ümumişlək sözlər",
+          "Common vocabulary"
+        ],
+        [
+          "restricted_vocabulary",
+          "Ümumişlək olmayan sözlər",
+          "Restricted/non-general vocabulary"
+        ],
+        [
+          "dialect_words",
+          "Dialekt sözlər",
+          "Dialect words"
+        ],
+        [
+          "terms",
+          "Terminlər",
+          "Terms and terminology"
+        ],
+        [
+          "neologisms",
+          "Neologizmlər",
+          "Neologisms"
+        ],
+        [
+          "archaisms",
+          "Arxaizmlər",
+          "Archaisms"
+        ],
+        [
+          "loanwords",
+          "Alınma sözlər",
+          "Loanwords"
+        ],
+        [
+          "phraseology",
+          "Frazeoloji birləşmələr",
+          "Phraseological expressions"
+        ],
+        [
+          "etymology",
+          "Etimologiya",
+          "Etymology"
+        ],
+        [
+          "lexicography",
+          "Lüğətçilik",
+          "Lexicography"
+        ]
+      ]
+    },
+    {
+      "id": "morphology_word_formation",
+      "name_az": "Morfologiya və söz yaradıcılığı",
+      "priority": "critical",
+      "topics": [
+        [
+          "morpheme_structure",
+          "Sözün tərkib hissələri",
+          "Morpheme structure: root and affixes"
+        ],
+        [
+          "word_formation",
+          "Söz yaradıcılığı",
+          "Word formation"
+        ],
+        [
+          "affix_types",
+          "Şəkilçilərin növləri",
+          "Types and functions of suffixes"
+        ],
+        [
+          "derivational_inflectional",
+          "Leksik və qrammatik şəkilçilər",
+          "Derivational and inflectional suffixes"
+        ],
+        [
+          "linking_consonants",
+          "Bitişdirici samitlər",
+          "Linking consonants"
+        ],
+        [
+          "base_form",
+          "Sözün başlanğıc forması",
+          "Lemma/base form"
+        ],
+        [
+          "word_structure_types",
+          "Sözlərin quruluşca növləri",
+          "Simple, derived and compound word structures"
+        ],
+        [
+          "morphological_analysis",
+          "Sözün tərkibinə görə təhlili",
+          "Morphemic analysis"
+        ],
+        [
+          "cognates",
+          "Eyniköklü sözlər",
+          "Words sharing a root"
+        ],
+        [
+          "multiple_derivation",
+          "İki və daha artıq leksik şəkilçili düzəltmə sözlər",
+          "Words with multiple derivational suffixes"
+        ],
+        [
+          "derived_word_pronunciation",
+          "Bəzi düzəltmə sözlərin tələffüzü",
+          "Pronunciation of selected derived words"
+        ],
+        [
+          "compound_words",
+          "Mürəkkəb sözlər",
+          "Compound words"
+        ],
+        [
+          "parts_of_speech",
+          "Nitq hissələri",
+          "Parts of speech"
+        ],
+        [
+          "noun",
+          "İsim",
+          "Noun"
+        ],
+        [
+          "adjective",
+          "Sifət",
+          "Adjective"
+        ],
+        [
+          "numeral",
+          "Say",
+          "Numeral"
+        ],
+        [
+          "pronoun",
+          "Əvəzlik",
+          "Pronoun"
+        ],
+        [
+          "verb",
+          "Feil",
+          "Verb"
+        ],
+        [
+          "adverb",
+          "Zərf",
+          "Adverb"
+        ],
+        [
+          "postposition",
+          "Qoşma",
+          "Postposition"
+        ],
+        [
+          "conjunction",
+          "Bağlayıcı",
+          "Conjunction"
+        ],
+        [
+          "particle",
+          "Ədat",
+          "Particle"
+        ],
+        [
+          "modal_words",
+          "Modal sözlər",
+          "Modal words"
+        ],
+        [
+          "interjection",
+          "Nida",
+          "Interjection"
+        ]
+      ]
+    },
+    {
+      "id": "morphology_noun",
+      "name_az": "İsim",
+      "priority": "critical",
+      "topics": [
+        [
+          "noun_structure",
+          "İsmin quruluşca növləri",
+          "Structural types of nouns"
+        ],
+        [
+          "noun_derived_from_nouns",
+          "Adlardan düzələn isimlər",
+          "Nouns derived from nominal bases"
+        ],
+        [
+          "noun_derived_from_verbs",
+          "Feildən düzələn isimlər",
+          "Nouns derived from verbs"
+        ],
+        [
+          "concrete_abstract",
+          "Konkret və mücərrəd isimlər",
+          "Concrete and abstract nouns"
+        ],
+        [
+          "compound_nouns",
+          "Mürəkkəb isimlər və mürəkkəb adlar",
+          "Compound nouns and names"
+        ],
+        [
+          "common_proper",
+          "Ümumi və xüsusi isimlər",
+          "Common and proper nouns"
+        ],
+        [
+          "singular_plural",
+          "Tək və cəm isimlər",
+          "Singular and plural nouns"
+        ],
+        [
+          "possessive",
+          "İsmin mənsubiyyətə görə dəyişməsi",
+          "Possessive/person-number marking on nouns"
+        ],
+        [
+          "loanword_possessive",
+          "Bəzi alınma sözlərin mənsubiyyətə görə dəyişməsi",
+          "Possessive forms of selected loanwords"
+        ],
+        [
+          "noun_person",
+          "İsmin şəxsə görə dəyişməsi",
+          "Person marking on nouns"
+        ],
+        [
+          "case_system",
+          "İsmin hallanması",
+          "Noun case system"
+        ],
+        [
+          "nominative",
+          "Adlıq hal",
+          "Nominative"
+        ],
+        [
+          "genitive",
+          "Yiyəlik hal",
+          "Genitive"
+        ],
+        [
+          "dative",
+          "Yönlük hal",
+          "Dative"
+        ],
+        [
+          "accusative",
+          "Təsirlik hal",
+          "Accusative"
+        ],
+        [
+          "locative",
+          "Yerlik hal",
+          "Locative"
+        ],
+        [
+          "ablative",
+          "Çıxışlıq hal",
+          "Ablative"
+        ],
+        [
+          "noun_vowel_deletion",
+          "Bəzi ikihecalı isimlərdə son saitin düşməsi",
+          "Final-vowel deletion in selected disyllabic nouns"
+        ],
+        [
+          "noun_syntax_role",
+          "İsmin cümlədə rolu",
+          "Syntactic functions of nouns"
+        ],
+        [
+          "noun_morphological_analysis",
+          "İsmin morfoloji təhlili",
+          "Morphological analysis of nouns"
+        ]
+      ]
+    },
+    {
+      "id": "morphology_adjective",
+      "name_az": "Sifət",
+      "priority": "high",
+      "topics": [
+        [
+          "adjective_structure",
+          "Sifətin quruluşca növləri",
+          "Structural types of adjectives"
+        ],
+        [
+          "derived_adjectives",
+          "Düzəltmə sifətlər",
+          "Derived adjectives"
+        ],
+        [
+          "adjectives_from_nouns",
+          "İsimdən düzələn sifətlər",
+          "Adjective derivation from nouns"
+        ],
+        [
+          "adjectives_from_verbs",
+          "Feildən düzələn sifətlər",
+          "Adjective derivation from verbs"
+        ],
+        [
+          "compound_adjectives",
+          "Mürəkkəb sifətlər",
+          "Compound adjectives"
+        ],
+        [
+          "comparison_degrees",
+          "Sifətin müqayisə dərəcələri",
+          "Degrees of comparison"
+        ],
+        [
+          "adjective_nominalization",
+          "Sifətin isimləşməsi",
+          "Adjectival nominalization"
+        ],
+        [
+          "adjective_syntax_role",
+          "Sifətin cümlədə rolu",
+          "Syntactic functions of adjectives"
+        ],
+        [
+          "adjective_morphological_analysis",
+          "Sifətin morfoloji təhlili",
+          "Morphological analysis of adjectives"
+        ]
+      ]
+    },
+    {
+      "id": "morphology_other_parts_of_speech",
+      "name_az": "Digər nitq hissələri",
+      "priority": "high",
+      "topics": [
+        [
+          "numeral_structure",
+          "Sayın quruluşca növləri",
+          "Structural types of numerals"
+        ],
+        [
+          "numeral_semantics",
+          "Sayın məna növləri",
+          "Semantic types of numerals"
+        ],
+        [
+          "numeral_nominal_use",
+          "Sayların isim kimi işlənməsi",
+          "Numerals used as nouns"
+        ],
+        [
+          "numeral_syntax",
+          "Sayın cümlədə rolu",
+          "Syntactic functions of numerals"
+        ],
+        [
+          "numeral_analysis",
+          "Sayın morfoloji təhlili",
+          "Morphological analysis of numerals"
+        ],
+        [
+          "pronoun_structure",
+          "Əvəzliyin quruluşca növləri",
+          "Structural types of pronouns"
+        ],
+        [
+          "pronoun_semantics",
+          "Əvəzliyin məna növləri",
+          "Semantic types of pronouns"
+        ],
+        [
+          "pronoun_syntax",
+          "Əvəzliyin cümlədə rolu",
+          "Syntactic functions of pronouns"
+        ],
+        [
+          "pronoun_analysis",
+          "Əvəzliyin morfoloji təhlili",
+          "Morphological analysis of pronouns"
+        ],
+        [
+          "verb_lexical_classes",
+          "Feilin leksik məna növləri",
+          "Lexical classes of verbs"
+        ],
+        [
+          "verb_structure",
+          "Feilin quruluşca növləri",
+          "Structural types of verbs"
+        ],
+        [
+          "affirmative_negative",
+          "Təsdiq və inkar feillər",
+          "Positive and negative verbs"
+        ],
+        [
+          "transitive_intransitive",
+          "Təsirli və təsirsiz feillər",
+          "Transitive and intransitive verbs"
+        ],
+        [
+          "verb_grammatical_voice",
+          "Feilin qrammatik məna növləri",
+          "Grammatical/voice-related verb categories"
+        ],
+        [
+          "finite_forms",
+          "Feilin təsriflənən formaları",
+          "Finite verb forms"
+        ],
+        [
+          "idi_imis_ise",
+          "İdi, imiş və isə hissəcikləri",
+          "Use of idi, imiş and isə"
+        ],
+        [
+          "nonfinite_forms",
+          "Feilin təsriflənməyən formaları",
+          "Non-finite verb forms"
+        ],
+        [
+          "verb_analysis",
+          "Feilin morfoloji təhlili",
+          "Morphological analysis of verbs"
+        ],
+        [
+          "adverb_structure",
+          "Zərfin quruluşca növləri",
+          "Structural types of adverbs"
+        ],
+        [
+          "adverb_semantics",
+          "Zərfin məna növləri",
+          "Semantic types of adverbs"
+        ],
+        [
+          "cross_category_words",
+          "Zərf və başqa nitq hissələri kimi işlənən ortaq sözlər",
+          "Words usable as adverbs and other parts of speech"
+        ],
+        [
+          "adverb_analysis",
+          "Zərfin morfoloji təhlili",
+          "Morphological analysis of adverbs"
+        ],
+        [
+          "postposition_semantics",
+          "Sinonim qoşmalar və qoşmaların işlənməsi",
+          "Postposition semantics and synonyms"
+        ],
+        [
+          "postposition_spelling",
+          "Qoşmaların orfoqrafiyası",
+          "Postposition spelling"
+        ],
+        [
+          "conjunction_semantics",
+          "Bağlayıcıların məna növləri",
+          "Semantic types of conjunctions"
+        ],
+        [
+          "conjunction_structure_spelling",
+          "Bağlayıcıların quruluşu və orfoqrafiyası",
+          "Conjunction structure and spelling"
+        ],
+        [
+          "particle_distinction",
+          "Ədatların başqa nitq hissələrindən fərqləndirilməsi",
+          "Distinguishing particles from other parts of speech"
+        ]
+      ]
+    },
+    {
+      "id": "syntax",
+      "name_az": "Sintaksis",
+      "priority": "critical",
+      "topics": [
+        [
+          "phrases",
+          "Söz birləşmələri",
+          "Phrases"
+        ],
+        [
+          "phrase_vs_word",
+          "Söz birləşməsi və söz",
+          "Phrase versus word"
+        ],
+        [
+          "phrase_vs_sentence",
+          "Söz birləşməsi və cümlə",
+          "Phrase versus sentence"
+        ],
+        [
+          "head_dependent",
+          "Əsas və asılı tərəflər",
+          "Head and dependent elements"
+        ],
+        [
+          "phrase_base_form",
+          "Söz birləşmələrinin başlanğıc forması",
+          "Base form of phrases"
+        ],
+        [
+          "nominal_phrases",
+          "İsmi birləşmələr",
+          "Nominal phrases"
+        ],
+        [
+          "attributive_phrase_type_1",
+          "Birinci növ təyini söz birləşmələri",
+          "First type of attributive phrase"
+        ],
+        [
+          "attributive_phrase_type_2",
+          "İkinci növ təyini söz birləşmələri",
+          "Second type of attributive phrase"
+        ],
+        [
+          "attributive_phrase_type_3",
+          "Üçüncü növ təyini söz birləşmələri",
+          "Third type of attributive phrase"
+        ],
+        [
+          "non_attributive_nominal_phrases",
+          "Qeyri-təyini ismi birləşmələr",
+          "Non-attributive nominal phrases"
+        ],
+        [
+          "verbal_phrases",
+          "Feili birləşmələr",
+          "Verbal phrases"
+        ],
+        [
+          "phrase_constituents",
+          "Tərkiblər",
+          "Constituent constructions"
+        ],
+        [
+          "infinitive_constructions",
+          "Məsdər tərkibləri",
+          "Infinitive constructions"
+        ],
+        [
+          "participle_constructions",
+          "Feili sifət tərkibləri",
+          "Participle constructions"
+        ],
+        [
+          "converb_constructions",
+          "Feili bağlama tərkibləri",
+          "Converb constructions"
+        ],
+        [
+          "syntactic_relations",
+          "Sintaktik əlaqələr",
+          "Syntactic relations"
+        ],
+        [
+          "coordination",
+          "Tabesizlik əlaqəsi",
+          "Coordination"
+        ],
+        [
+          "subordination",
+          "Tabelilik əlaqəsi",
+          "Subordination"
+        ],
+        [
+          "sentence_types",
+          "Cümlənin məqsəd və intonasiyaya görə növləri",
+          "Sentence types by communicative purpose and intonation"
+        ],
+        [
+          "declarative",
+          "Nəqli cümlə",
+          "Declarative sentence"
+        ],
+        [
+          "interrogative",
+          "Sual cümləsi",
+          "Interrogative sentence"
+        ],
+        [
+          "imperative",
+          "Əmr cümləsi",
+          "Imperative sentence"
+        ],
+        [
+          "exclamatory",
+          "Nida cümləsi",
+          "Exclamatory sentence"
+        ],
+        [
+          "simple_sentence",
+          "Sadə cümlə",
+          "Simple sentence"
+        ],
+        [
+          "sentence_members",
+          "Cümlə üzvləri",
+          "Sentence constituents"
+        ],
+        [
+          "subject_predicate",
+          "Mübtəda və xəbər",
+          "Subject and predicate"
+        ],
+        [
+          "agreement",
+          "Xəbərin mübtəda ilə şəxsə və kəmiyyətə görə uzlaşması",
+          "Subject-predicate agreement"
+        ],
+        [
+          "object",
+          "Tamamlıq",
+          "Object"
+        ],
+        [
+          "direct_indirect_object",
+          "Vasitəsiz və vasitəli tamamlıq",
+          "Direct and indirect object"
+        ],
+        [
+          "attribute",
+          "Təyin",
+          "Attribute/modifier"
+        ],
+        [
+          "adverbial",
+          "Zərflik və məna növləri",
+          "Adverbial and its semantic types"
+        ],
+        [
+          "homogeneous_members",
+          "Həmcins üzvlü cümlələr",
+          "Sentences with homogeneous constituents"
+        ],
+        [
+          "generalizing_words",
+          "Həmcins üzvlərdə ümumiləşdirici sözlər",
+          "Generalizing words with homogeneous constituents"
+        ],
+        [
+          "ellipsis",
+          "Həmcins üzvlərdə ixtisarlar",
+          "Ellipsis/reduction among homogeneous constituents"
+        ],
+        [
+          "word_order",
+          "Sadə cümlədə sözlərin sırası",
+          "Word order in simple sentences"
+        ],
+        [
+          "logical_stress",
+          "Məntiqi vurğu",
+          "Focus and logical stress"
+        ],
+        [
+          "vocative",
+          "Xitab",
+          "Vocative"
+        ],
+        [
+          "parenthetical",
+          "Ara sözlər",
+          "Parenthetical words and expressions"
+        ],
+        [
+          "impersonal_sentence_types",
+          "Müəyyən, qeyri-müəyyən, ümumi şəxsli və şəxssiz cümlələr",
+          "Personal, indefinite-personal, generic-personal and impersonal sentences"
+        ],
+        [
+          "nominal_sentence",
+          "Adlıq cümlə",
+          "Nominal sentence"
+        ],
+        [
+          "sentence_words",
+          "Söz-cümlələr",
+          "One-word/word-sentences"
+        ],
+        [
+          "complex_sentence",
+          "Mürəkkəb cümlə",
+          "Complex sentence"
+        ],
+        [
+          "compound_sentence",
+          "Tabesiz mürəkkəb cümlə",
+          "Coordinate compound sentence"
+        ],
+        [
+          "asyndetic_compound",
+          "Bağlayıcısız tabesiz mürəkkəb cümlə",
+          "Asyndetic compound sentence"
+        ],
+        [
+          "syndetic_compound",
+          "Bağlayıcılı tabesiz mürəkkəb cümlə",
+          "Conjunctive compound sentence"
+        ],
+        [
+          "compound_semantic_relations",
+          "Tabesiz mürəkkəb cümlələrdə məna əlaqələri",
+          "Semantic relations in coordinate compound sentences"
+        ],
+        [
+          "complex_subordinate",
+          "Tabeli mürəkkəb cümlə",
+          "Subordinate complex sentence"
+        ],
+        [
+          "subordinate_linking",
+          "Budaq cümləni baş cümləyə bağlayan vasitələr",
+          "Subordination/linking devices"
+        ],
+        [
+          "correlative_pronouns",
+          "Baş və budaq cümlələrdə əvəzliklərin rolu",
+          "Pronouns in main and subordinate clauses"
+        ],
+        [
+          "subject_clause",
+          "Mübtəda budaq cümləsi",
+          "Subject clause"
+        ],
+        [
+          "predicate_clause",
+          "Xəbər budaq cümləsi",
+          "Predicate clause"
+        ],
+        [
+          "object_clause",
+          "Tamamlıq budaq cümləsi",
+          "Object clause"
+        ],
+        [
+          "attributive_clause",
+          "Təyin budaq cümləsi",
+          "Attributive clause"
+        ],
+        [
+          "adverbial_clauses",
+          "Zərflik budaq cümlələri",
+          "Adverbial clauses"
+        ],
+        [
+          "manner_clause",
+          "Tərzi-hərəkət budaq cümləsi",
+          "Manner clause"
+        ],
+        [
+          "time_clause",
+          "Zaman budaq cümləsi",
+          "Time clause"
+        ],
+        [
+          "place_clause",
+          "Yer budaq cümləsi",
+          "Place clause"
+        ],
+        [
+          "quantity_clause",
+          "Kəmiyyət budaq cümləsi",
+          "Quantity clause"
+        ],
+        [
+          "reason_clause",
+          "Səbəb budaq cümləsi",
+          "Reason clause"
+        ],
+        [
+          "purpose_clause",
+          "Məqsəd budaq cümləsi",
+          "Purpose clause"
+        ],
+        [
+          "condition_clause",
+          "Şərt budaq cümləsi",
+          "Conditional clause"
+        ],
+        [
+          "concession_clause",
+          "Qarşılıq-güzəşt budaq cümləsi",
+          "Concessive clause"
+        ],
+        [
+          "reported_direct_speech",
+          "Vasitəsiz və vasitəli nitq",
+          "Direct and indirect speech"
+        ],
+        [
+          "syntactic_analysis",
+          "Cümlələrin sintaktik təhlili",
+          "Syntactic parsing and analysis"
+        ]
+      ]
+    },
+    {
+      "id": "punctuation_prosody",
+      "name_az": "Durğu işarələri və intonasiya",
+      "priority": "critical",
+      "topics": [
+        [
+          "period",
+          "Nöqtə",
+          "Period/full stop"
+        ],
+        [
+          "comma",
+          "Vergül",
+          "Comma"
+        ],
+        [
+          "dash",
+          "Tire",
+          "Dash"
+        ],
+        [
+          "colon",
+          "İki nöqtə",
+          "Colon"
+        ],
+        [
+          "semicolon",
+          "Nöqtəli vergül",
+          "Semicolon"
+        ],
+        [
+          "parentheses",
+          "Mötərizə",
+          "Parentheses"
+        ],
+        [
+          "exclamation_mark",
+          "Nida işarəsi",
+          "Exclamation mark"
+        ],
+        [
+          "question_mark",
+          "Sual işarəsi",
+          "Question mark"
+        ],
+        [
+          "quotation_marks",
+          "Dırnaqlar",
+          "Quotation marks"
+        ],
+        [
+          "punctuation_syntax",
+          "Durğu işarələrinin sintaktik əsasları",
+          "Syntax-driven punctuation"
+        ],
+        [
+          "punctuation_intonation",
+          "Durğu işarələri və intonasiya əlaqəsi",
+          "Punctuation–intonation mapping"
+        ],
+        [
+          "pause_detection",
+          "Fasilələrin müəyyənləşdirilməsi",
+          "Pause detection"
+        ],
+        [
+          "sentence_boundary_detection",
+          "Cümlə sərhədlərinin müəyyənləşdirilməsi",
+          "Sentence boundary detection"
+        ]
+      ]
+    },
+    {
+      "id": "language_and_linguistics",
+      "name_az": "Dil və dilçilik",
+      "priority": "medium",
+      "topics": [
+        [
+          "language",
+          "Dil haqqında",
+          "Language"
+        ],
+        [
+          "writing",
+          "Yazı haqqında",
+          "Writing systems"
+        ],
+        [
+          "linguistics_fields",
+          "Dilçiliyin sahələri",
+          "Branches of linguistics"
+        ],
+        [
+          "dialectology",
+          "Dialektologiya",
+          "Dialectology"
+        ],
+        [
+          "language_history",
+          "Azərbaycan dilinin quruluşu və tarixi",
+          "Structure and history of Azerbaijani"
+        ],
+        [
+          "state_language",
+          "Azərbaycan Respublikasının dövlət dili",
+          "Official-language status"
+        ],
+        [
+          "turkic_family",
+          "Türk dilləri ailəsi",
+          "Turkic language family"
+        ],
+        [
+          "agglutinative_structure",
+          "Azərbaycan dilinin morfoloji quruluşu",
+          "Morphological structure of Azerbaijani"
+        ],
+        [
+          "language_culture",
+          "Dil və mədəniyyət; dil və xalqın tarixi",
+          "Language, culture and history"
+        ]
+      ]
+    },
+    {
+      "id": "norms_and_style",
+      "name_az": "Nitq mədəniyyəti və üslubiyyat",
+      "priority": "medium",
+      "topics": [
+        [
+          "speech_culture",
+          "Nitq mədəniyyəti",
+          "Speech culture"
+        ],
+        [
+          "speech_correctness",
+          "Nitqin düzgünlüyü, dəqiqliyi və ifadəliliyi",
+          "Correctness, precision and expressiveness"
+        ],
+        [
+          "literary_language",
+          "Azərbaycan ədəbi dili və nitq normaları",
+          "Standard Azerbaijani and speech norms"
+        ],
+        [
+          "phonetic_norm",
+          "Fonetik norma",
+          "Phonetic norm"
+        ],
+        [
+          "lexical_norm",
+          "Leksik norma",
+          "Lexical norm"
+        ],
+        [
+          "grammatical_norm",
+          "Qrammatik norma",
+          "Grammatical norm"
+        ],
+        [
+          "norm_exceptions",
+          "Nitq normalarının istisnaları və tarixiliyi",
+          "Exceptions and historical change in norms"
+        ],
+        [
+          "rhetoric",
+          "Natiqlik sənəti",
+          "Rhetoric"
+        ],
+        [
+          "speech_etiquette",
+          "Nitq etiketləri",
+          "Speech etiquette"
+        ],
+        [
+          "style",
+          "Üslub haqqında",
+          "Style"
+        ],
+        [
+          "functional_styles",
+          "Azərbaycan ədəbi dilinin funksional üslubları",
+          "Functional styles of standard Azerbaijani"
+        ],
+        [
+          "literary_style",
+          "Bədii üslub",
+          "Literary style"
+        ],
+        [
+          "scientific_style",
+          "Elmi üslub",
+          "Scientific style"
+        ],
+        [
+          "publicistic_style",
+          "Publisistik üslub",
+          "Journalistic/publicistic style"
+        ],
+        [
+          "colloquial_style",
+          "Məişət üslubu",
+          "Colloquial style"
+        ],
+        [
+          "official_style",
+          "Rəsmi-işgüzar üslub",
+          "Official/business style"
+        ],
+        [
+          "individual_style",
+          "Fərdi üslub",
+          "Individual style"
+        ],
+        [
+          "figurative_language",
+          "Bədii təsvir və ifadə vasitələri",
+          "Rhetorical and figurative devices"
+        ]
+      ]
+    },
+    {
+      "id": "document_genres",
+      "name_az": "Əməli yazı nümunələri",
+      "priority": "low",
+      "topics": [
+        [
+          "application",
+          "Ərizə",
+          "Application"
+        ],
+        [
+          "biography",
+          "Tərcümeyi-hal",
+          "Biography/CV-style life history"
+        ],
+        [
+          "announcement",
+          "Elan",
+          "Announcement"
+        ],
+        [
+          "poster",
+          "Afişa",
+          "Poster"
+        ],
+        [
+          "letter",
+          "Məktub",
+          "Letter"
+        ],
+        [
+          "annotation",
+          "Annotasiya",
+          "Annotation"
+        ],
+        [
+          "minutes",
+          "Protokol",
+          "Minutes"
+        ],
+        [
+          "act",
+          "Akt",
+          "Formal act/report"
+        ],
+        [
+          "explanatory_note",
+          "İzahat",
+          "Explanatory note"
+        ],
+        [
+          "telegram",
+          "Teleqram",
+          "Telegram"
+        ],
+        [
+          "certificate",
+          "Arayış",
+          "Certificate/attestation"
+        ],
+        [
+          "opinion",
+          "Rəy",
+          "Opinion/review"
+        ],
+        [
+          "power_of_attorney",
+          "Vəkalətnamə",
+          "Power of attorney"
+        ],
+        [
+          "report",
+          "Hesabat",
+          "Report"
+        ]
+      ]
+    }
+  ],
+  "recommended_engine_modules": [
+    {
+      "id": "normalizer",
+      "purpose": "Normalize Unicode and standardize input without destroying original spelling; retain raw_text and normalized_text."
+    },
+    {
+      "id": "tokenizer",
+      "purpose": "Tokenize words, punctuation and sentence boundaries."
+    },
+    {
+      "id": "sentence_segmenter",
+      "purpose": "Detect sentence boundaries using punctuation, abbreviations and context."
+    },
+    {
+      "id": "morphological_analyzer",
+      "purpose": "Segment root and suffixes; infer lemma, part of speech and grammatical features."
+    },
+    {
+      "id": "morphological_generator",
+      "purpose": "Generate inflected forms from lemma and feature bundles."
+    },
+    {
+      "id": "lexicon",
+      "purpose": "Store lemmas, part-of-speech labels, meanings, variants, pronunciation and provenance."
+    },
+    {
+      "id": "phonology_g2p",
+      "purpose": "Map orthographic forms to phoneme sequences using verified pronunciation rules and lexical exceptions."
+    },
+    {
+      "id": "syllabifier",
+      "purpose": "Split words into syllables using verified Azerbaijani syllable constraints."
+    },
+    {
+      "id": "stress_predictor",
+      "purpose": "Predict stress while allowing lexical exceptions and suffix-specific stress behavior."
+    },
+    {
+      "id": "prosody_intonation",
+      "purpose": "Predict phrase boundaries, pauses, focus and sentence-level intonation."
+    },
+    {
+      "id": "syntax_parser",
+      "purpose": "Identify phrase structure, dependencies, clause types and sentence constituents."
+    },
+    {
+      "id": "orthography_checker",
+      "purpose": "Check spelling, suffix attachment, capitalization and hyphenation."
+    },
+    {
+      "id": "punctuation_engine",
+      "purpose": "Recommend punctuation using syntax, discourse and intonation cues."
+    }
+  ],
+  "rule_record_schema": {
+    "rule_id": "unique_stable_identifier",
+    "domain": "phonetics_phonology | orthography_orthoepy | lexicology | morphology | syntax | punctuation_prosody",
+    "topic_id": "topic identifier from this taxonomy",
+    "title_az": "Short Azerbaijani rule title",
+    "statement_az": "Verified rule in Azerbaijani",
+    "explanation_az": "Plain-language explanation",
+    "conditions": [
+      "explicit structural or contextual conditions"
+    ],
+    "examples": [
+      {
+        "input": "real Azerbaijani example",
+        "analysis": "step-by-step analysis",
+        "output": "expected form",
+        "label": "positive"
+      }
+    ],
+    "counterexamples": [
+      {
+        "input": "near-miss or invalid form",
+        "reason": "why it is not covered or is incorrect"
+      }
+    ],
+    "exceptions": [
+      "documented exceptions; empty only after checking"
+    ],
+    "source": {
+      "title": "Source title",
+      "author": "Author or institution",
+      "year": 0,
+      "page": "page or section",
+      "source_type": "textbook | official_dictionary | grammar_reference | corpus | expert_review"
+    },
+    "confidence": "unverified | reviewed | verified",
+    "status": "draft_rule | verified_rule | exception_documented",
+    "last_reviewed": "YYYY-MM-DD"
+  },
+  "annotation_guidelines": [
+    "Keep Azerbaijani examples in their original orthography and preserve diacritics: ə, ı, ö, ü, ç, ş, ğ.",
+    "Store raw input separately from normalized input.",
+    "Do not silently convert dialectal, colloquial or non-standard forms into standard forms; label the variety.",
+    "Distinguish spelling, pronunciation and phonemic representation as separate layers.",
+    "Do not infer stress or pronunciation from spelling alone when a lexical exception may apply.",
+    "Label each example as standard, colloquial, dialectal, archaic, borrowed, technical or uncertain when evidence supports the label.",
+    "For ambiguous forms, store multiple analyses with context and confidence rather than forcing one answer.",
+    "Every executable rule must have positive examples, negative or boundary examples, and a traceable source.",
+    "Keep textbook terminology as source terminology; map alternative terminology through aliases rather than deleting it.",
+    "Use human review for disputed rules, exceptions and high-impact text-to-speech pronunciation behavior."
+  ],
+  "known_source_notes": [
+    "The supplied contents include pages 264–270 and a bibliography page 261.",
+    "The source lists detailed coverage for morphology, syntax, sentence types, subordinate clauses, speech culture, styles, punctuation and short dictionaries.",
+    "The user's topic list explicitly emphasizes phonetics, stress, intonation, morphology, suffixes, noun cases and pronunciation.",
+    "The supplied excerpt prints the syntax section as page 90 in one line while the surrounding contents place it at page 99; retain this as a source transcription discrepancy and verify against the book."
+  ]
+}

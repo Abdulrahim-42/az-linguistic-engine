@@ -19,7 +19,7 @@ except ImportError as e:
     print(f"TTS import xətası: {e}")
     TTS_AVAILABLE = False
     
-from services.analyzer_service import analyze_text
+from services.analyzer_service import analyze_text, analyze_text_full
 from services import corpus_analytics_service, gemini_service, metrics_service, monitor_service, stt_service, youtube_pipeline_service
 from tts.frontend import prepare_for_tts
 from services.dataset_consistency_service import (
@@ -436,6 +436,12 @@ def tts(req: TTSReq):
 def analyze(req: AnalyzeReq):
     text = req.text
     return analyze_text(text)
+
+
+@app.post("/analyze/full")
+def analyze_full(req: AnalyzeReq):
+    """Full Azerbaijani linguistic analysis: phonetics, morphology, lexicology, syntax."""
+    return analyze_text_full(req.text)
 
 
 @app.post("/normalize")

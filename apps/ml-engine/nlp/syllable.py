@@ -1,127 +1,158 @@
-VOWELS = "aeəıioöuü"
+"""Azerbaijani syllabification ("heca"), hyphenation and stress ("vurğu").
 
-def split_syllables(word: str):
-    """
-    Splits Azerbaijani word into syllables.
-    Rule: A syllable always has one vowel.
-    Consonants are attached to the following vowel if possible (CV),
-    otherwise to the preceding vowel (CVC).
-    """
-    syllables = []
-    word = word.lower()
-    
-    # Simple heuristic approach:
-    # 1. Identify vowels.
-    # 2. Assign consonants between vowels.
-    #    - V-CV -> V-CV (a-na)
-    #    - V-CCV -> VC-CV (gəl-di)
-    #    - V-CCCV -> VCC-CV (sərt-lik -> sər-tlik? No, az: sərt-lik VC-CCV? Usually VC-CV. kə-ndli -> kənd-li)
-    
-    # Let's use a regex-based or state-based approach for robustness.
-    # Or iterate and build.
-    
-    # New Implementation:
-    # Find all vowel indices
-    vowel_indices = [i for i, char in enumerate(word) if char in VOWELS]
-    
+Syllabification rule (school grammar): every syllable contains exactly one
+vowel; between two vowels the consonants are distributed so that the following
+syllable begins with a **single** consonant —
+
+* 0 or 1 consonant between vowels -> all to the next syllable (``a-na``);
+* 2 or more consonants -> all but the last stay with the previous syllable
+  (``gəl-di``, ``sərt-lik``, ``məktəb``).
+
+Stress rule: Azerbaijani stress is normally on the **last** syllable, except
+(a) a curated list of lexical exceptions and (b) words ending in one of the
+"stress-rejecting" suffixes ("vurğu qəbul etməyən şəkilçilər"), where stress
+stays on the preceding syllable.  Exceptions live in :mod:`nlp.lexicon`.
+"""
+
+from nlp.alphabet import VOWELS, az_lower
+from nlp.lexicon import (
+    STRESS_EXCEPTIONS,
+    STRESS_HOMOGRAPHS,
+    UNSTRESSED_SUFFIXES,
+)
+
+__all__ = [
+    "VOWELS",
+    "split_syllables",
+    "syllable_count",
+    "find_stress",
+    "stress_syllable",
+    "stress_info",
+    "hyphenation_points",
+    "hyphenate",
+]
+
+
+def split_syllables(word: str) -> list[str]:
+    """Split an Azerbaijani word into syllables ("heca")."""
+    if not word:
+        return []
+    word = az_lower(word)
+    vowel_indices = [i for i, ch in enumerate(word) if ch in VOWELS]
     if not vowel_indices:
-        return [word] # No vowels, return as is (e.g. abbreviations)
+        return [word]  # no vowel (abbreviation / acronym)
 
+    result: list[str] = []
     start = 0
-    result = []
-    
-    for k in range(len(vowel_indices)):
-        v_idx = vowel_indices[k]
-        
-        # Determine the end of this syllable
-        # If this is the last vowel, the syllable goes to the end of the word
+    for k, v_idx in enumerate(vowel_indices):
         if k == len(vowel_indices) - 1:
             end = len(word)
         else:
-            # Look ahead to the next vowel
-            next_v_idx = vowel_indices[k+1]
+            next_v_idx = vowel_indices[k + 1]
             consonants_between = next_v_idx - v_idx - 1
-            
-            if consonants_between == 0:
-                # V-V -> V-V (a-i-lə)
+            if consonants_between <= 1:
+                # V-V or V-CV -> the (single) consonant joins the next syllable.
                 end = v_idx + 1
-            elif consonants_between == 1:
-                # V-C-V -> V-CV (a-na)
-                # The single consonant belongs to the NEXT syllable
-                end = v_idx + 1
-            elif consonants_between == 2:
-                # V-CC-V -> VC-CV (gəl-di)
-                # Split in the middle
-                end = v_idx + 2
-            elif consonants_between == 3:
-                # V-CCC-V -> VCC-CV (sərt-lik -> sər-tlik? No. Kənd-li -> VCC-CV)
-                # Usually split after 2nd consonant?
-                # kənd-li (nd-l), qorx-maq (rx-m)
-                # dinc-lik (nc-l)
-                # So usually first 2 go to prev, last 1 goes to next.
-                end = v_idx + 3
             else:
-                # Fallback: Split in middle
-                end = v_idx + 1 + (consonants_between // 2)
-        
+                # Keep all but the last consonant; the next syllable starts
+                # with a single consonant.
+                end = next_v_idx - 1
         result.append(word[start:end])
         start = end
-        
     return result
 
+
+def syllable_count(word: str) -> int:
+    return len(split_syllables(word))
+
+
 def find_stress(word: str) -> int:
-    """
-    Returns the index of the syllable that carries the stress.
-    Default rule: Stress is on the last syllable.
-    Exceptions:
-    - Adverbs (bayağı, dünən, bildir)
-    - Some suffixes (-ma/-mə negation, -ca/-cə) shift stress.
-    - Foreign words.
-    
-    Returns: 1-based index of the syllable.
-    """
-    sylls = split_syllables(word)
-    if not sylls:
+    """Return the 1-based index of the stressed syllable of ``word``."""
+    syllables = split_syllables(word)
+    if not syllables:
         return 0
-        
-    # Default: Last syllable
-    stress_idx = len(sylls)
-    
-    # Exception Check 1: Negation suffix -ma/-mə (shifts stress to preceding syllable)
-    # Simple check: if word ends with ma/mə and is a verb (hard to know without POS tagger).
-    # But let's check common endings.
-    
-    # Exception Check 2: Specific words (dictionary based)
-    exceptions = {
-        "bayaq": 1,
-        "dünən": 1,
-        "bildir": 1,
-        "necə": 1,
-        "niyə": 1,
-        "ancaq": 1,
-        "sanki": 1,
-        "bəlkə": 1
-    }
-    
-    if word in exceptions:
-        return exceptions[word]
-    
-    # Check for suffixes that reject stress (clitics)
-    # -dır, -dir, -dur, -dür (predicative)
-    # -lar, -lər (plural) - actually accepts stress usually (kitablar - stress on lar), 
-    # but in predicative context 'müəllimdirlər' -> stress on 'lim'.
-    
-    # Simplified Logic:
-    # If ends with predicative suffixes, shift stress back.
-    unstressed_suffixes = ["dır", "dir", "dur", "dür", "tir", "tır", "tur", "tür", "casına", "cəsinə"]
-    
-    for sfx in unstressed_suffixes:
-        if word.endswith(sfx):
-            # Shift stress back by the syllable count of the suffix
-            # 'dir' is 1 syllable.
-            # But we need to know if it's actually that suffix.
-            # Heuristic:
-            stress_idx -= 1
+
+    lowered = az_lower(word)
+    if lowered in STRESS_EXCEPTIONS:
+        return min(STRESS_EXCEPTIONS[lowered], len(syllables))
+
+    stress = len(syllables)  # default: final syllable
+
+    # Stress-rejecting suffixes push stress one (or more) syllables leftward.
+    remaining = lowered
+    guard = 0
+    while guard < len(UNSTRESSED_SUFFIXES) + 1:
+        guard += 1
+        matched = None
+        for suffix in sorted(UNSTRESSED_SUFFIXES, key=len, reverse=True):
+            if remaining.endswith(suffix) and len(remaining) > len(suffix):
+                matched = suffix
+                break
+        if not matched:
             break
-            
-    return max(1, stress_idx)
+        stress -= len(split_syllables(matched))
+        remaining = remaining[: -len(matched)]
+        if stress <= 1:
+            break
+
+    return max(1, min(stress, len(syllables)))
+
+
+def stress_syllable(word: str) -> str | None:
+    """Return the syllable that carries the stress (or ``None``)."""
+    syllables = split_syllables(word)
+    idx = find_stress(word)
+    return syllables[idx - 1] if syllables and idx else None
+
+
+def stress_info(word: str) -> dict:
+    """Return full syllable, stress, hyphenation, and homograph metadata."""
+    lowered = az_lower(word)
+    syllables = split_syllables(lowered)
+    idx = find_stress(lowered)
+    return {
+        "syllables": syllables,
+        "syllable_count": len(syllables),
+        "stress_index": idx,
+        "stressed_syllable": syllables[idx - 1] if syllables and idx else None,
+        "hyphenated": hyphenate(lowered),
+        "stress_homographs": STRESS_HOMOGRAPHS.get(lowered),
+    }
+
+
+def hyphenation_points(word: str) -> list[int]:
+    """Character indices where a line break may be inserted ("-").
+
+    A break is allowed only at a syllable boundary and only when it leaves at
+    least two letters on each side and does not detach a single-letter syllable.
+    """
+    syllables = split_syllables(word)
+    if len(syllables) < 2:
+        return []
+
+    points: list[int] = []
+    pos = 0
+    for i in range(len(syllables) - 1):
+        left = syllables[i]
+        right = syllables[i + 1]
+        pos += len(left)
+        # both adjacent syllables must be >= 2 letters, and the whole right
+        # remainder must be >= 2 letters.
+        right_remaining = len(word) - pos
+        if len(left) >= 2 and len(right) >= 2 and right_remaining >= 2:
+            points.append(pos)
+    return points
+
+
+def hyphenate(word: str) -> str:
+    """Return the word with line-break hyphens inserted at valid points."""
+    points = hyphenation_points(word)
+    if not points:
+        return word
+    out = []
+    prev = 0
+    for p in points:
+        out.append(word[prev:p])
+        prev = p
+    out.append(word[prev:])
+    return "-".join(out)
