@@ -102,9 +102,14 @@ def train_stt(
 
     started = time.time()
     if arch == "whisper":
-        model = WhisperForConditionalGeneration.from_pretrained(
-            str(model_dir), local_files_only=True, use_kernels=False
-        )
+        try:
+            model = WhisperForConditionalGeneration.from_pretrained(
+                str(model_dir), local_files_only=True, use_kernels=False
+            )
+        except TypeError:
+            model = WhisperForConditionalGeneration.from_pretrained(
+                str(model_dir), local_files_only=True
+            )
         model.generation_config.language = "azerbaijani"
         model.generation_config.task = "transcribe"
         model.generation_config.forced_decoder_ids = None
