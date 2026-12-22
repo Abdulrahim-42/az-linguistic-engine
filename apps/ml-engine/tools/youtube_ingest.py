@@ -43,8 +43,8 @@ MAX_PEAK = 0.999
 MIN_VOICED_RATIO = 0.12
 MAX_SPECTRAL_FLATNESS = 0.70
 MIN_WEBRTC_SPEECH_RATIO = 0.14
-SPLIT_SILENCE_MS = 500
-SILENCE_THRESH_DB = -35
+SPLIT_SILENCE_MS = 750
+SILENCE_THRESH_DB = -42
 
 
 def ensure_dirs():
@@ -241,7 +241,7 @@ def split_segments(audio):
         audio,
         min_silence_len=SPLIT_SILENCE_MS,
         silence_thresh=SILENCE_THRESH_DB,
-        keep_silence=150,
+        keep_silence=250,
     )
     if not chunks and len(audio) >= int(MIN_DURATION * 1000):
         # ZERO pauses in the whole file (loud music / talk without breaks) —
