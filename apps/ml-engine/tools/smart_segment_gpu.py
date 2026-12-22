@@ -153,7 +153,10 @@ def segment_audio_gpu(
     work_dir = out_dir / "_tmp"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    model = WhisperModel(model_size, device="cuda", compute_type="float16")
+    try:
+        model = WhisperModel(model_size, device="cuda", compute_type="float16")
+    except Exception:
+        model = WhisperModel(model_size, device="cuda", compute_type="float32")
     records: list[dict] = []
 
     for src_path in audio_paths:
@@ -162,7 +165,7 @@ def segment_audio_gpu(
         total_samples = len(audio_data)
 
         segments_iter, _ = model.transcribe(
-            str(wav_path),
+            audio_data,
             language="az",
             beam_size=5,
             vad_filter=True,
