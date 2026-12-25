@@ -275,6 +275,31 @@ def find_phraseologisms(text: str) -> list[dict[str, str]]:
     return found
 
 
+# Optional external lexicon extension (apps/ml-engine/data/az_lexicon.json)
+def _load_external_lexicon() -> None:
+    import json
+    from pathlib import Path
+
+    ext_path = Path(__file__).resolve().parents[1] / "data" / "az_lexicon.json"
+    if not ext_path.exists():
+        return
+    try:
+        data = json.loads(ext_path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    for w, idx in (data.get("stress_exceptions") or {}).items():
+        STRESS_EXCEPTIONS[str(w)] = int(idx)
+    for w, positions in (data.get("long_vowel_words") or {}).items():
+        LONG_VOWEL_WORDS[str(w)] = set(positions)
+    for w, ipa in (data.get("orthoepy_overrides") or {}).items():
+        ORTHOEPY_OVERRIDES[str(w)] = str(ipa)
+
+
+_load_external_lexicon()
+
+
 def long_vowel_positions(word: str) -> set[int]:
     """Return 0-based character indices realised as long vowels.
 

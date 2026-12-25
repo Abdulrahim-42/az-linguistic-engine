@@ -136,11 +136,8 @@ def _stem_for_suffix(noun: str, suffix: str) -> str:
 # --------------------------------------------------------------------------
 def pluralize(noun: str) -> str:
     """Plural form: ``-lar`` / ``-lər`` ("tək və cəm isimlər")."""
-    # Consonant-initial suffix after a twin-consonant root ("xətt", "sirr",
-    # "həll", "hiss", "fənn", "haqq", "zidd", "sədd") drops one twin consonant.
-    if suffix and suffix[0] not in VOWELS and len(lowered) >= 3 and lowered[-1] == lowered[-2] and lowered[-1] not in VOWELS:
-        return noun[:-1]
-    return noun + pick_2(noun, "lar", "lər")
+    suf = pick_2(noun, "lar", "lər")
+    return _stem_for_suffix(noun, suf) + suf
 
 
 _POSSESSIVE = {
@@ -556,3 +553,60 @@ def morphological_analyze(word: str) -> dict:
         "suffixes": suffixes,
         "features": features,
     }
+
+
+_STRESS_VERB_NOUN_HOMOGRAPHS = {"alma", "gəlmə", "yazma", "bağlama"}
+_POS_HOMONYMS_NOUN_VERB = {"at", "gül", "yay", "yaz", "qaz", "üz", "saç", "yol"}
+_NOMINAL_MODIFIERS = {"sifət", "say"}
+_DEMONSTRATIVE_MODIFIERS = {"bu", "o", "həmin", "bir", "hər", "bütün", "mənim", "sənin", "onun", "bizim", "sizin"}
+
+
+def disambiguate_sentence(analyses: list[dict], sentence_text: str = "") -> list[dict]:
+    """Resolve POS and stress for homographs/homonyms using neighboring words.
+
+    Handles classic Azerbaijani pairs such as ``qırmızı alma`` (noun, final
+    stress) vs ``onu alma!`` (negative imperative verb, initial stress).
+    """
+    n = len(analyses)
+    if n == 0:
+        return analyses
+
+    has_excl = "!" in sentence_text
+    for i, item in enumerate(analyses):
+        w = item.get("word", "")
+        prev_item = analyses[i - 1] if i > 0 else None
+        next_item = analyses[i + 1] if i < n - 1 else None
+        prev_pos = prev_item.get("pos") if prev_item else None
+        prev_word = prev_item.get("word") if prev_item else ""
+        prev_case = (prev_item.get("features") or {}).get("case") if prev_item else None
+
+        is_modified_nominal = (
+            prev_pos in _NOMINAL_MODIFIERS
+            or prev_word in _DEMONSTRATIVE_MODIFIERS
+            or prev_case == "yiyəlik"
+        )
+        at_predicate_end = i == n - 1
+
+        if w in _STRESS_VERB_NOUN_HOMOGRAPHS:
+            if is_modified_nominal and not (at_predicate_end and has_excl):
+                item["pos"] = "isim"
+                item["pos_subtype"] = "ümumi"
+                item["features"] = {**(item.get("features") or {}), "disambiguated": "context_nominal"}
+                item["stress_override"] = "final"
+            elif at_predicate_end or prev_case in {"təsirlik", "yönlük", "çıxışlıq", "yerlik"} or has_excl:
+                item["pos"] = "feil"
+                item["pos_subtype"] = "əmr/inkar"
+                item["features"] = {**(item.get("features") or {}), "polarity": "inkar", "disambiguated": "context_verb"}
+                item["stress_override"] = 1
+            elif next_item and next_item.get("pos") == "feil":
+                item["pos"] = "isim"
+                item["stress_override"] = "final"
+        elif w in _POS_HOMONYMS_NOUN_VERB and not item.get("suffixes"):
+            if is_modified_nominal:
+                item["pos"] = "isim"
+                item["features"] = {**(item.get("features") or {}), "disambiguated": "context_nominal"}
+            elif at_predicate_end and (prev_case in {"təsirlik", "yönlük", "yerlik"} or prev_pos in {"əvəzlik", "zərf"}):
+                item["pos"] = "feil"
+                item["pos_subtype"] = "əmr"
+                item["features"] = {**(item.get("features") or {}), "disambiguated": "context_verb"}
+    return analyses

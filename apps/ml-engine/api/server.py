@@ -1,4 +1,4 @@
-from fastapi import FastAPI, File, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 import base64, logging, os, sys, time, traceback
@@ -20,7 +20,7 @@ except ImportError as e:
     TTS_AVAILABLE = False
     
 from services.analyzer_service import analyze_text, analyze_text_full
-from services import corpus_analytics_service, gemini_service, metrics_service, monitor_service, stt_service, youtube_pipeline_service
+from services import api_key_service, corpus_analytics_service, gemini_service, metrics_service, monitor_service, stt_service, youtube_pipeline_service
 from tts.frontend import prepare_for_tts
 from services.dataset_consistency_service import (
     list_missing_processed_submissions,
@@ -359,7 +359,8 @@ def prometheus_metrics():
     return Response(content=payload, media_type=media_type)
 
 @app.post("/tts")
-def tts(req: TTSReq):
+def tts(req: TTSReq, api_key: str | None = Depends(api_key_service.require_api_key)):
+    api_key_service.verify_and_consume(api_key, endpoint="/tts", chars=len(req.text or ""))
     text = req.text
     voice = req.voice # "female" or "male"
     profile_key = req.profile_key
@@ -433,20 +434,23 @@ def tts(req: TTSReq):
     }
 
 @app.post("/analyze")
-def analyze(req: AnalyzeReq):
+def analyze(req: AnalyzeReq, api_key: str | None = Depends(api_key_service.require_api_key)):
+    api_key_service.verify_and_consume(api_key, endpoint="/analyze", chars=len(req.text or ""))
     text = req.text
     return analyze_text(text)
 
 
 @app.post("/analyze/full")
-def analyze_full(req: AnalyzeReq):
+def analyze_full(req: AnalyzeReq, api_key: str | None = Depends(api_key_service.require_api_key)):
     """Full Azerbaijani linguistic analysis: phonetics, morphology, lexicology, syntax."""
+    api_key_service.verify_and_consume(api_key, endpoint="/analyze/full", chars=len(req.text or ""))
     return analyze_text_full(req.text)
 
 
 @app.post("/normalize")
-def normalize_text_endpoint(req: AnalyzeReq):
+def normalize_text_endpoint(req: AnalyzeReq, api_key: str | None = Depends(api_key_service.require_api_key)):
     """S0 Azerbaijani text normalization + IPA phoneme sequence."""
+    api_key_service.verify_and_consume(api_key, endpoint="/normalize", chars=len(req.text or ""))
     return prepare_for_tts(req.text)
 
 
@@ -479,10 +483,43 @@ def dataset_export_parquet(req: ParquetExportReq):
     )
 
 
+class CreateApiKeyReq(BaseModel):
+    owner_email: str
+    plan: str = "free"
+    char_limit: int | None = None
+    audio_sec_limit: float | None = None
+
+
+@app.post("/admin/api-keys", dependencies=[Depends(api_key_service.require_admin_secret)])
+def admin_create_api_key(req: CreateApiKeyReq):
+    """Issue a new AzLingo API key (stores SHA-256 hash only)."""
+    return api_key_service.create_api_key(
+        owner_email=req.owner_email,
+        plan=req.plan,
+        char_limit=req.char_limit,
+        audio_sec_limit=req.audio_sec_limit,
+    )
+
+
+@app.get("/admin/api-keys", dependencies=[Depends(api_key_service.require_admin_secret)])
+def admin_list_api_keys():
+    """List issued API keys and usage meters."""
+    return {"keys": api_key_service.list_api_keys()}
+
+
+@app.post("/admin/api-keys/{key_id}/revoke", dependencies=[Depends(api_key_service.require_admin_secret)])
+def admin_revoke_api_key(key_id: int):
+    """Revoke an API key."""
+    return {"revoked": api_key_service.revoke_api_key(key_id), "key_id": key_id}
+
+
 @app.post("/stt", response_model=STTResult)
-async def stt_transcribe(file: UploadFile = File(...)):
+async def stt_transcribe(file: UploadFile = File(...), api_key: str | None = Depends(api_key_service.require_api_key)):
     """Offline sovereign Azerbaijani STT using local Whisper/Wav2Vec2 weights."""
     data = await file.read()
+    # Estimate audio seconds safely (16kHz mono 16-bit PCM fallback if headerless)
+    est_sec = max(1.0, len(data) / 32000.0)
+    api_key_service.verify_and_consume(api_key, endpoint="/stt", audio_seconds=est_sec)
     return STTResult(**stt_service.transcribe_audio_bytes(data))
 
 

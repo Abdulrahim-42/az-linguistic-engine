@@ -2,7 +2,7 @@
 
 from nlp.alphabet import harmony_class, obeys_vowel_harmony
 from nlp.lexicon import find_phraseologisms, lookup_lexicology
-from nlp.morphology import morphological_analyze
+from nlp.morphology import disambiguate_sentence, morphological_analyze
 from nlp.phoneme import orthoepy_pronunciation, text_to_phonemes
 from nlp.syllable import find_stress, hyphenate, split_syllables, stress_syllable
 from nlp.syntax import analyze_syntax, summarize_pos_distribution
@@ -37,19 +37,37 @@ def analyze_word_full(token: str) -> dict:
     }
 
 
+def _apply_disambiguation(items: list[dict], text: str) -> list[dict]:
+    disambiguate_sentence(items, text)
+    for item in items:
+        ov = item.pop("stress_override", None)
+        syls = item.get("syllables") or []
+        if ov == "final" and syls:
+            item["stress_index"] = len(syls)
+            item["stressed_syllable"] = syls[-1]
+        elif isinstance(ov, int) and 1 <= ov <= len(syls):
+            item["stress_index"] = ov
+            item["stressed_syllable"] = syls[ov - 1]
+    return items
+
+
 def analyze_text(text: str) -> list[dict]:
-    """Per-word linguistic analysis (backward-compatible list output for ``POST /analyze``)."""
-    return [analyze_word_full(token) for token in tokenize(text)]
+    """Per-word linguistic analysis with sentence-context disambiguation."""
+    items = [analyze_word_full(token) for token in tokenize(text)]
+    return _apply_disambiguation(items, text)
 
 
 def analyze_text_full(text: str) -> dict:
     """Full document-level analysis: words + syntax/intonation + phraseologisms + POS counts."""
     words = analyze_text(text)
+    pos_counts: dict[str, int] = {}
+    for w in words:
+        pos_counts[w["pos"]] = pos_counts.get(w["pos"], 0) + 1
     return {
         "text": text,
         "word_count": len(words),
         "words": words,
         "syntax": analyze_syntax(text),
         "phraseologisms": find_phraseologisms(text),
-        "pos_distribution": summarize_pos_distribution(text),
+        "pos_distribution": pos_counts or summarize_pos_distribution(text),
     }

@@ -1,5 +1,7 @@
 """Azerbaijani lemmatization and stem-alternation restoration."""
 
+import json
+from pathlib import Path
 from nlp.alphabet import az_lower
 
 LEMMAS_SET = {
@@ -14,7 +16,37 @@ LEMMAS_SET = {
     "çörək", "otaq", "budaq", "ürək", "çiçək", "əmək", "külək", "mələk",
     "get", "et", "gəl", "gör", "bil", "al", "ver", "dur", "otur", "danış",
     "dinlə", "sev", "yaşa", "çalış", "başla", "bitir", "düşün", "anla",
+    # Expanded high-frequency nouns, verbs, adjectives, and adverbs
+    "xalq", "dövlət", "hökumət", "qanun", "elm", "təhsil", "universitet", "tələbə",
+    "şagird", "sinif", "dərs", "fəsil", "səhifə", "söz", "cümlə", "mətn", "hekayə",
+    "roman", "şeir", "musiqi", "səs", "həyat", "ömür", "zaman", "vaxt", "gün",
+    "gecə", "səhər", "axşam", "il", "həftə", "dəqiqə", "saniyə", "saat",
+    "əsr", "tarix", "mədəniyyət", "incəsənət", "təbiət", "dağ", "çay", "göl",
+    "meşə", "ağac", "yarpaq", "gül", "meyvə", "alma", "armud", "üzüm", "nar",
+    "hava", "yağış", "qar", "külək", "işıq", "qaranlıq", "od", "atəş", "buz",
+    "bədən", "baş", "göz", "qulaq", "burun", "ağız", "əl", "ayaq", "barmaq",
+    "qol", "çiyin", "bel", "boyn", "boyun", "üz", "saç", "qan", "can", "ruh",
+    "ağıl", "fikir", "hiss", "sevgi", "qorxu", "ümid", "arzu", "məqsəd", "nəticə",
+    "səbəb", "problem", "həll", "cavab", "sual", "xəbər", "məlumat", "bilik",
+    "pul", "manat", "qəpik", "qiymət", "bazar", "mağaza", "bank", "şirkət",
+    "xəstəxana", "həkim", "dərman", "sağlamlıq", "yemək", "içmək", "yat", "oyan",
+    "aç", "bağla", "qalx", "en", "gir", "çıx", "qoy", "götür", "saxla", "tap",
+    "itir", "axtarm", "axtar", "göstər", "izlə", "öyrən", "öyrət", "soruş",
+    "de", "söylə", "çağır", "gözlə", "kömək", "qur", "yarat", "dəyiş", "qorun",
+    "qoru", "sevindir", "güldür", "ağla", "gül", "qaç", "yürü", "uç", "üz",
 }
+
+# Optional external dictionary file (drop a 50k+ wordlist JSON here anytime)
+_EXTRA_LEXICON_PATH = Path(__file__).resolve().parents[1] / "data" / "az_lexicon.json"
+if _EXTRA_LEXICON_PATH.exists():
+    try:
+        _extra = json.loads(_EXTRA_LEXICON_PATH.read_text(encoding="utf-8"))
+        if isinstance(_extra, list):
+            LEMMAS_SET.update(az_lower(str(w)) for w in _extra if w)
+        elif isinstance(_extra, dict) and isinstance(_extra.get("lemmas"), list):
+            LEMMAS_SET.update(az_lower(str(w)) for w in _extra["lemmas"] if w)
+    except Exception:
+        pass
 
 # Irregular / stem-alternating forms -> canonical lemma
 LEMMA_MAPPING = {

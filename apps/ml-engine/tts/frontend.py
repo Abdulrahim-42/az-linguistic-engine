@@ -239,7 +239,7 @@ def _replace_currency_and_percent(text: str) -> str:
 
 def _replace_ordinals_and_numbers(text: str) -> str:
     text = re.sub(
-        r"\b(\d{1,4})-(?:c[ıiuü]|nc[ıiuü])\b",
+        r"\b(\d{1,4})\s*-(?:c[ıiuü]|nc[ıiuü])\b",
         lambda m: ordinal_to_az_words(int(m.group(1))),
         text,
         flags=re.IGNORECASE,
@@ -268,6 +268,8 @@ def normalize_az_text(text: str) -> str:
     out = unicodedata.normalize("NFC", text).strip()
     out = out.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'")
     out = out.replace("—", " - ").replace("–", " - ")
+    # Join ASR-spaced hyphenated compounds (e.g. "bir -birinin" -> "bir-birinin")
+    out = re.sub(r"\b([A-Za-zƏəĞğIıİiÖöÜüÇçŞş]+)\s+-([A-Za-zƏəĞğIıİiÖöÜüÇçŞş]+)\b", r"\1-\2", out)
 
     # Expand multi-word and unit abbreviations safely (case-preserving lowercase check)
     for abbr, spoken in _ABBREVIATIONS.items():
