@@ -117,3 +117,45 @@ def test_api_key_lifecycle_and_quotas(monkeypatch):
     with pytest.raises(HTTPException) as exc3:
         api_key_service.verify_and_consume(raw, endpoint="/tts", chars=1)
     assert exc3.value.status_code == 401
+
+
+def test_offline_tts_blocks_external_fallback(monkeypatch):
+    from tts import synthesize
+
+    monkeypatch.setenv("OFFLINE_ONLY", "true")
+    monkeypatch.setattr(synthesize, "_synthesize_with_local_vits", lambda *a, **kw: (None, "none"))
+    monkeypatch.setattr(synthesize, "_synthesize_with_xtts", lambda *a, **kw: (None, "none"))
+
+    called = {"edge": False}
+
+    def _fail_if_called(*a, **kw):
+        called["edge"] = True
+        return "/tmp/fake.wav"
+
+    monkeypatch.setattr(synthesize, "edge_tts_synthesize", _fail_if_called)
+    wav, engine = synthesize.synthesize_voice("Salam dünya", profile_key="default_female")
+    assert wav is None
+    assert engine == "offline-local-unavailable"
+    assert called["edge"] is False
+
+
+def test_quarantine_manifest_and_tamper_detection(tmp_path):
+    from training import quarantine
+
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    weights = model_dir / "model.safetensors"
+    weights.write_bytes(b"clean-safetensors-bytes")
+
+    # Stamping creates quarantine_manifest.json and passes strict check
+    manifest_path = quarantine.stamp_quarantine_manifest(
+        model_dir, source_name="azlingo-test", license_name="MIT"
+    )
+    assert manifest_path.exists()
+    res = quarantine.verify_local_model_dir(model_dir, require_manifest=True)
+    assert res["manifest_verified"] is True
+
+    # Tampering with weights triggers mismatch error
+    weights.write_bytes(b"tampered-bytes")
+    with pytest.raises(Exception):
+        quarantine.verify_local_model_dir(model_dir, require_manifest=True)

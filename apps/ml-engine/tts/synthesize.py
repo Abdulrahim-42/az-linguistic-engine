@@ -273,6 +273,16 @@ def _vits_generate(tokenizer, model, device, clause: str):
         return model(**inputs).waveform[0].cpu().numpy()
 
 
+def _allow_external_tts_fallback() -> bool:
+    if os.environ.get("OFFLINE_ONLY", "false").strip().lower() in {"1", "true", "yes"}:
+        return False
+    return os.environ.get("ALLOW_EXTERNAL_TTS_FALLBACK", "true").strip().lower() in {"1", "true", "yes"}
+
+
+def _require_model_manifest() -> bool:
+    return os.environ.get("REQUIRE_MODEL_MANIFEST", "false").strip().lower() in {"1", "true", "yes"}
+
+
 def _synthesize_with_local_vits(text: str, gender: str):
     if torch is None:
         return None, "none"
@@ -281,7 +291,7 @@ def _synthesize_with_local_vits(text: str, gender: str):
         return None, "none"
 
     enforce_offline_env()
-    verify_local_model_dir(model_dir)
+    verify_local_model_dir(model_dir, require_manifest=_require_model_manifest())
     key = str(model_dir)
     if key not in _VITS_CACHE: 
         import json 
@@ -364,6 +374,10 @@ def synthesize_voice(text, speaker_wav=None, profile_key="default_female"):
             return audio_file, engine_name
     except Exception as exc:
         print(f"XTTS path unavailable: {exc}")
+
+    if not _allow_external_tts_fallback():
+        observe_tts("none", "error", time.time() - started, 0.0)
+        return None, "offline-local-unavailable"
 
     try:
         audio_file = edge_tts_synthesize(spoken_text, gender)
